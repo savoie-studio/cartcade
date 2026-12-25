@@ -91,12 +91,16 @@ typedef struct Sgb {
     u8 mask;                       /* 0 shown, 1 held, 2 black, 3 color 0 */
     u8 transfer, transfer_arg, transfer_wait;
     u8 plain;                               /* frames still to run without the overclock */
-    u8 border, pad;                /* the game has sent a border */
+    u8 border, pad;                /* a border is shown */
+    u8 split;                      /* 0 in states from before new_tiles and the rest */
+    u8 fresh;                      /* tiles have come since the border was last changed */
+    u8 border_wait;                /* frames until a border whose map came first is shown */
     u16 pal[4][4];
     u8 attr[360];                  /* the palette of each 8 x 8 cell */
     u8 screen[GB_W * GB_H / 4];    /* the picture's shades, 2 bits each */
     u8 stored_pal[4096], attr_files[45 * 90 + 46];
-    u8 tiles[8192], map[0x700 + 0x100], border_pal[128];
+    u8 tiles[8192], map[0x700 + 0x100], border_pal[128];            /* the border shown */
+    u8 new_tiles[8192], new_map[0x700 + 0x100], new_border_pal[128];     /* the one coming in */
 } Sgb;
 
 typedef struct GB {
@@ -211,6 +215,7 @@ void sgb_reset(void);
 void sgb_joypad_write(u8 before, u8 lines);
 void sgb_frame_end(void);
 void sgb_draw(void);
+void sgb_state_loaded(void);
 u32  sgb_state_ok(const Sgb *s);
 /* gb_chips.c */
 extern s32 gb_tilt_x, gb_tilt_y;

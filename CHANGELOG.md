@@ -1,5 +1,9 @@
 # What's new
 
+## Next
+
+- Super Game Boy: a game that changes its border no longer shows a scrambled one for a moment first (Mario's Picross, Street Fighter II, Desert Strike and others).
+
 ## 1.0 (25 December 2026)
 
 The first public version.

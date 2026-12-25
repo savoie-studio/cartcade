@@ -372,7 +372,7 @@ static const char modl_base[] =
     "u1 3 zero\n"
     "u4 4 boot_crc\n";
 static const char sgbs_now[] =
-    "24838\n"
+    "35208\n"
     "u1*112 0 packet\n"
     "u1 112 bits\n"
     "u1 113 packets\n"
@@ -387,14 +387,20 @@ static const char sgbs_now[] =
     "u1 122 plain\n"
     "u1 123 border\n"
     "u1 124 pad\n"
-    "u2*16 126 pal\n"
-    "u1*360 158 attr\n"
-    "u1*5760 518 screen\n"
-    "u1*4096 6278 stored_pal\n"
-    "u1*4096 10374 attr_files\n"
-    "u1*8192 14470 tiles\n"
-    "u1*2048 22662 map\n"
-    "u1*128 24710 border_pal\n";
+    "u1 125 split\n"
+    "u1 126 fresh\n"
+    "u1 127 border_wait\n"
+    "u2*16 128 pal\n"
+    "u1*360 160 attr\n"
+    "u1*5760 520 screen\n"
+    "u1*4096 6280 stored_pal\n"
+    "u1*4096 10376 attr_files\n"
+    "u1*8192 14472 tiles\n"
+    "u1*2048 22664 map\n"
+    "u1*128 24712 border_pal\n"
+    "u1*8192 24840 new_tiles\n"
+    "u1*2048 33032 new_map\n"
+    "u1*128 35080 new_border_pal\n";
 
 const EmuLayout emu_layouts[] = {
     {"GB  ", gb_now, gb_base},

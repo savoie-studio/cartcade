@@ -590,7 +590,7 @@ EMU_EXPORT s32 emu_state_load(u32 size) {
     memcpy(&g, state_new, sizeof g);
     gm = m;
     if (mbc6) memcpy(gb_mbc6_mem, mbc6, MBC6_BYTES);
-    if (gm.sgb) { memcpy(&sgb, sgb_new, sizeof sgb); sgb_draw(); }
+    if (gm.sgb) { memcpy(&sgb, sgb_new, sizeof sgb); sgb_state_loaded(); sgb_draw(); }
     ppu_blank_frame();   /* the picture isn't in the state; the next frame redraws it */
     return EMU_OK;
 }

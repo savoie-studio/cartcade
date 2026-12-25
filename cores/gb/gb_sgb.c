@@ -23,6 +23,18 @@ void sgb_reset(void) {
     memset(&sgb, 0, sizeof sgb);
     for (p = 0; p < 4; p++) for (i = 0; i < 4; i++) sgb.pal[p][i] = start_colors[i];
     sgb.players = 1;
+    sgb.split = 1;
+}
+
+/* A state from before a border was gathered out of sight has only the one on
+ * the screen, perhaps with some of the next one's tiles already in it. */
+void sgb_state_loaded(void) {
+    if (sgb.split) return;
+    memcpy(sgb.new_tiles, sgb.tiles, sizeof sgb.tiles);
+    memcpy(sgb.new_map, sgb.map, sizeof sgb.map);
+    memcpy(sgb.new_border_pal, sgb.border_pal, sizeof sgb.border_pal);
+    sgb.split = 1;
+    sgb.fresh = 1;
 }
 
 static u16 word_at(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
@@ -199,6 +211,23 @@ void sgb_joypad_write(u8 before, u8 lines) {     /* bits 4 and 5 of $FF00, as 0-
 /* The picture's shade at a pixel, 0 white to 3 black. */
 static u32 lcd_shade(u32 x, u32 y) { return 3u - (gb_framebuffer[(y * GB_W + x) * 4] >> 6); }
 
+/* Puts the border that came in on the screen. */
+static void show_border(void) {
+    memcpy(sgb.tiles, sgb.new_tiles, sizeof sgb.tiles);
+    memcpy(sgb.map, sgb.new_map, sizeof sgb.map);
+    memcpy(sgb.border_pal, sgb.new_border_pal, sizeof sgb.border_pal);
+    sgb.border = 1;
+    sgb.fresh = 0;
+    sgb.border_wait = 0;
+}
+
+/* A border comes in up to three transfers, two of tiles and one of its map
+ * and colors, some 15 frames apart. Shown piece by piece it would be
+ * scrambled for that long, so it is shown whole: when the map comes, as most
+ * games send it last, or, if no tiles came before it, once no piece has come
+ * for this many frames. The longest gap seen in a game is 32 (Madden 96). */
+#define BORDER_WAIT 40
+
 /* Reads the 256 tiles on the screen as 4 KiB of data. */
 static void take_transfer(void) {
     static u8 data[4096];
@@ -215,11 +244,16 @@ static void take_transfer(void) {
     }
     switch (sgb.transfer) {
     case 0x0B: memcpy(sgb.stored_pal, data, sizeof sgb.stored_pal); break;
-    case 0x13: memcpy(sgb.tiles + (sgb.transfer_arg & 1) * 4096, data, 4096); break;
+    case 0x13:
+        memcpy(sgb.new_tiles + (sgb.transfer_arg & 1) * 4096, data, 4096);
+        sgb.fresh = 1;
+        if (sgb.border_wait) sgb.border_wait = BORDER_WAIT;
+        break;
     case 0x14:
-        memcpy(sgb.map, data, sizeof sgb.map);
-        memcpy(sgb.border_pal, data + 0x800, sizeof sgb.border_pal);
-        sgb.border = 1;
+        memcpy(sgb.new_map, data, sizeof sgb.new_map);
+        memcpy(sgb.new_border_pal, data + 0x800, sizeof sgb.new_border_pal);
+        if (sgb.fresh) show_border();
+        else sgb.border_wait = BORDER_WAIT;
         break;
     default: memcpy(sgb.attr_files, data, sizeof sgb.attr_files); break;
     }
@@ -270,6 +304,7 @@ void sgb_draw(void) {
 void sgb_frame_end(void) {
     u32 x, y;
     if (sgb.plain) sgb.plain--;
+    if (sgb.border_wait && --sgb.border_wait == 0) show_border();
     if (sgb.transfer_wait && --sgb.transfer_wait == 0) take_transfer();
     if (!sgb.mask)                              /* mask 1 holds the last picture */
         for (y = 0; y < GB_H; y++) for (x = 0; x < GB_W; x += 4)

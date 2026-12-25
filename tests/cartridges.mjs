@@ -288,7 +288,7 @@ const pixel = (c, x, y) => {
     ...packet([0x00 << 3 | 1, GREEN & 255, GREEN >> 8, ...pair.slice(2)]),
     ...packet([0x14 << 3 | 1, 0]), ['wait', 60000],
   ], { sgb: true }), sgb);
-  frames(bordered, 40);
+  frames(bordered, 60);
   assert.deepEqual([bordered.video().width, bordered.video().height], [256, 224],
     'the border is there');
   assert.deepEqual([pixel(bordered, 2, 2), pixel(bordered, 128, 112)], [rgb(GREEN), rgb(GREEN)]);
@@ -306,6 +306,27 @@ const pixel = (c, x, y) => {
     assert.deepEqual([fast.video().width, pixel(fast, 2, 2)], [256, rgb(GREEN)],
       `the border at ${percent}%`);
   }
+
+  // A new border's tiles stay out of sight until its map comes. Every tile
+  // of the first is blank, so the backdrop's green shows; the second's are
+  // solid color 15, which its palette (the screen's data is all ones) has as
+  // white.
+  const swap = await boot('gb', gbCart(0, 0, [
+    ...packet([0x00 << 3 | 1, GREEN & 255, GREEN >> 8, ...pair.slice(2)]),
+    ...packet([0x13 << 3 | 1, 0]), ['wait', 12000],
+    ...packet([0x14 << 3 | 1, 0]), ['wait', 12000],
+    [0xFF47, 0xFF], ...packet([0x13 << 3 | 1, 0]), ['wait', 60000],
+    ...packet([0x13 << 3 | 1, 1]), ['wait', 60000],
+    ...packet([0x14 << 3 | 1, 0]), ['wait', 12000],
+  ], { sgb: true }), sgb);
+  const seen = [];
+  for (let i = 0; i < 90; i++) {
+    frames(swap, 1);
+    const dot = swap.video().width === 256 ? pixel(swap, 2, 2).join() : 'none';
+    if (seen.at(-1) !== dot) seen.push(dot);
+  }
+  assert.deepEqual(seen, ['none', rgb(GREEN).join(), rgb(0x7FFF).join()],
+    'a border changes once, whole');
 
   // A start pulse, then only button reading, as when a menu hands over to a
   // game: no command (it would be an all-black palette).
