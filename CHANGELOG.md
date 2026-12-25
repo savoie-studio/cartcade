@@ -3,6 +3,7 @@
 ## Next
 
 - Super Game Boy: a game that changes its border no longer shows a scrambled one for a moment first (Mario's Picross, Street Fighter II, Desert Strike and others).
+- Super Nintendo: Rendering Ranger R2 no longer stays black after its opening logo. Its two processors could lose step while passing bytes to each other.
 
 ## 1.0 (25 December 2026)
 

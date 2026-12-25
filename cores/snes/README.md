@@ -52,7 +52,7 @@ Written for this project, under its MIT licence, from public hardware documentat
 ## Verification
 
 - `tests/snes_synthetic_rom.mjs` builds a small test cartridge of our own and checks it. The cartridge uploads a program to the sound CPU through the boot program; the screen turns green only if that program answers. It also writes battery RAM and reads the joypad. Then the cartridge goes through the core contract test (70 checks, including save states loaded into a fresh instance).
-- `tests/snes_timing.mjs` checks multiply and divide step by step, and what DMA and HDMA cost, with a cartridge of our own.
+- `tests/snes_timing.mjs` checks multiply and divide step by step, what DMA and HDMA cost, and that the main and sound CPUs never miss a byte they echo to each other, with a cartridge of our own.
 - `tests/snes_test_roms.mjs` runs public test programs from `../test-roms/snes`: [gilyon's](https://github.com/gilyon/snes-tests) (the CPU, emulation mode included, and the sound CPU) and [PeterLemon's](https://github.com/PeterLemon/SNES) CPU, sound CPU, Super FX and memory-map ones. All 69 pass.
 - `tests/cartridges.mjs` checks the SPC7110 with a known text packed in each of its three modes, its registers, both clocks, and that the ST018 game asks for its file.
 - `tests/snes_state_coverage.py`: every changeable variable is in `g` or listed, with its reason, in `SNES_STATE_EXCLUDED`.

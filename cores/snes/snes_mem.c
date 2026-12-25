@@ -563,7 +563,6 @@ static u8 io_read(u32 a) {
         return sa1_snes_read(a);
     if (a >= 0x2140 && a < 0x2180) {
         if (oc_pct > 100) oc_hold = 32 * SNES_LINE;
-        apu_catch_up();
         return apu_port_read(a & 3);
     }
     if (a == 0x2180) {
@@ -619,7 +618,6 @@ static void io_write(u32 a, u8 v) {
     }
     if (a >= 0x2140 && a < 0x2180) {
         if (oc_pct > 100) oc_hold = 32 * SNES_LINE;
-        apu_catch_up();
         apu_port_write(a & 3, v);
         return;
     }

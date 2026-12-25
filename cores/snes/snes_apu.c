@@ -823,9 +823,22 @@ void apu_catch_up(void) {
     apu_run((u32)n);
 }
 
-/* The four ports, from the main CPU's side. */
-u8 apu_port_read(u32 i) { return A.port_out[i & 3]; }
-void apu_port_write(u32 i, u8 v) { A.port_in[i & 3] = v; }
+/* The four ports, from the main CPU's side. A write brings the sound unit up
+ * to its time and half a cycle more: the sound CPU reads a port halfway
+ * through the last cycle of the instruction, so one that far along still
+ * sees the old byte. Rendering Ranger R2 counts on it: the two CPUs echo four
+ * bytes to each other, and the main CPU can put out the next one a moment
+ * before the sound CPU's cycle ends; missed, both wait for ever. (What such
+ * an instruction does besides, nobody can see before the cycle is over.) */
+u8 apu_port_read(u32 i) { apu_catch_up(); return A.port_out[i & 3]; }
+void apu_port_write(u32 i, u8 v) {
+    apu_catch_up();
+    if (g.apu_frac >= g.master / 2) {
+        apu_run(1);
+        A.cycles_ready--;               /* taken back: the clock isn't there yet */
+    }
+    A.port_in[i & 3] = v;
+}
 
 /* Power-on: the timers stopped, the ports clear, the chip silent. */
 void apu_reset(void) {

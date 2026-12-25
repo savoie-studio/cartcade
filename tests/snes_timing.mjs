@@ -6,6 +6,8 @@
 //   - DMA takes 8 master cycles a byte.
 //   - HDMA stops the CPU for about 18 cycles a line, plus 8 for each channel
 //     and 8 for each byte.
+//   - The sound CPU reads the ports to the main CPU half a cycle before its
+//     instruction ends: two loops that echo bytes to each other never miss one.
 //
 // Usage: node tests/snes_timing.mjs [core.wasm]
 import { setFlagsFromString } from 'node:v8';
@@ -115,6 +117,28 @@ const cost = n => (none - n) * TURN / 224;
 check(Math.abs(cost(one) - 34) <= 3, 'one HDMA channel of 1 byte costs about 34 cycles a line',
   cost(one).toFixed(1));
 check(Math.abs(cost(three) - 66) <= 3, 'three cost about 66', cost(three).toFixed(1));
+
+// The ports to the sound CPU. Each side puts out a byte, waits until it sees
+// the same from the other, and goes on to the next, as Rendering Ranger R2
+// does. The sound CPU comes a little later each round, so that every moment
+// of the main CPU's loop is met.
+const BYTES = [0x53, 0x59, 0x4E, 0x43], ROUNDS = 600;
+const smp = [0xCD, 0x00,                                  // mov x,#0
+  0x3D, 0x7D, 0xFD, 0xFE, 0xFE,                          // inc x; mov a,x; mov y,a; dbnz y,-2
+  ...BYTES.flatMap(b => [0xE8, b, 0xC4, 0xF7, 0x64, 0xF7, 0xD0, 0xFC])];   // out, then cmp and bne
+smp.push(0x2F, 2 - (smp.length + 2) & 0xFF);              // bra to inc x
+const wait = (a, v) => [...get(a), 0xC9, v, 0xD0, 0xF9];  // until port a reads v
+const upload = [...wait(0x2140, 0xAA), ...wait(0x2141, 0xBB),
+  ...poke(0x2142, 0), ...poke(0x2143, 2), ...poke(0x2141, 1), ...poke(0x2140, 0xCC),
+  ...wait(0x2140, 0xCC),
+  ...smp.flatMap((b, i) => [...poke(0x2141, b), ...poke(0x2140, i), ...wait(0x2140, i)]),
+  ...poke(0x2142, 0), ...poke(0x2143, 2), ...poke(0x2141, 0), ...poke(0x2140, smp.length + 1),
+  ...wait(0x2140, smp.length + 1)];
+const round = [...BYTES.flatMap(b => [...poke(0x2143, b), 0xCD, 0x43, 0x21, 0xD0, 0xFB]), 0xE8,
+  0xE0, ROUNDS & 0xFF, ROUNDS >> 8];                      // inx; cpx #ROUNDS
+const echoed = run([...upload, 0xC2, 0x10, 0xA2, 0x00, 0x00, ...round,
+  0xD0, -(round.length + 2) & 0xFF, ...poke(0x2143, 0), ...lda(1), ...keep(0)], { frames: 120 });
+check(echoed[0] === 1, `the two CPUs echo ${4 * ROUNDS} bytes to each other`, 'they lost step');
 
 console.log(failures ? `${failures} check(s) failed` : 'All SNES timing checks passed');
 process.exit(failures ? 1 : 0);

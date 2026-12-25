@@ -37,7 +37,7 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 ## Super Nintendo
 
 - **auto** Our test cartridge: sound upload, battery RAM, joypad, cheats, cartridge boards.
-- **auto** `snes_timing.mjs`: multiply and divide steps, DMA and HDMA cost.
+- **auto** `snes_timing.mjs`: multiply and divide steps, DMA and HDMA cost, and 2,400 bytes echoed between the main and sound CPUs.
 - **auto** The gilyon and PeterLemon processor programs: 69 of 69.
 - **auto** S-DD1 windows, mid-line pictures, interlace.
 - **Games:** Super Mario World, Super Mario All-Stars, Yoshi's Island, Star Fox, Super Mario RPG, Super Mario Kart, Mega Man X2, Metal Combat, Air Strike Patrol, Power Drive.
