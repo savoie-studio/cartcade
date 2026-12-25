@@ -1,0 +1,1248 @@
+// player_e2e.mjs — drives the player in a real browser and checks what a
+// user would see, using the Test system as the game. It runs against the
+// separated player (player/) or the single file (dist/MULTI_EMU.html).
+//
+// It needs no packages: it starts Google Chrome (or Chromium) headless and
+// talks to it over the DevTools protocol with Node's own WebSocket. Without
+// a browser it skips with a note. Set CHROME to the browser's path if it
+// isn't found.
+//
+// Usage: node tests/player_e2e.mjs [player|dist]   (default: both)
+import { samples } from './state_samples.mjs';
+import { buildRom as nintendo64 } from './n64_synthetic_rom.mjs';
+import { buildRom as pakCheck } from './n64_gbpak.mjs';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// Runs in every page before its own scripts, so no real controller is seen.
+const NO_PADS = 'navigator.getGamepads = () => [];';
+const which = process.argv[2];
+const targets = which ? [which] : ['player', 'dist'];
+
+// ---- the browser, and a small web server for the player ----
+
+const CANDIDATES = [
+  process.env.CHROME,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+].filter(Boolean);
+const chrome = CANDIDATES.find(p => existsSync(p));
+if (!chrome) {
+  console.log('SKIP player checks: no Chrome or Chromium found (set CHROME to its path)');
+  process.exit(0);
+}
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
+  '.wasm': 'application/wasm' };
+// Serves a folder on a free local port; nothing outside it.
+function serve(dir) {
+  const server = createServer((req, res) => {
+    const path = join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+    if (!path.startsWith(dir) || !existsSync(path)) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': MIME[extname(path)] || 'application/octet-stream' });
+    res.end(readFileSync(path));
+  });
+  return new Promise(r => server.listen(0, '127.0.0.1', () => r(server)));
+}
+
+// Starts the browser with a new, empty profile and connects to its page.
+// Returns send(method, params), which calls the DevTools protocol, and close().
+// Every start is muted, so no test is ever heard.
+async function launch(sound = '--autoplay-policy=no-user-gesture-required') {
+  const profile = mkdtempSync(join(tmpdir(), 'multi-emu-e2e-'));
+  const proc = spawn(chrome,
+    ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--no-first-run', '--no-default-browser-check', sound, '--mute-audio',
+    // no downloads of the browser's own extra parts, 80 MB for each start
+    '--disable-component-update', '--disable-background-networking', 'about:blank'],
+    { stdio: ['ignore', 'ignore', 'pipe'] });
+  const port = await new Promise((res, rej) => {
+    let err = '';
+    proc.stderr.on('data', d => {
+      err += d;
+      const m = /DevTools listening on ws:\/\/[^:]+:(\d+)\//.exec(err);
+      if (m) res(+m[1]);
+    });
+    proc.on('exit', () => rej(new Error('the browser exited: ' + err.slice(0, 300))));
+  });
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const ws = new WebSocket(pages.find(p => p.type === 'page').webSocketDebuggerUrl);
+  await new Promise(r => ws.addEventListener('open', r, { once: true }));
+  let id = 0;
+  const pending = new Map();
+  ws.addEventListener('message', ev => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+  });
+  const send = (method, params = {}) => new Promise(r => {
+    pending.set(++id, r);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  const close = async () => {
+    ws.close();
+    // Ended outright: nothing in its profile is worth a tidy shutdown.
+    const gone = new Promise(r => proc.on('exit', r));
+    proc.kill('SIGKILL');
+    await gone;
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  };
+  return { send, close };
+}
+
+// ---- checks in the page ----
+
+// Runs an async function body in the page and returns its result.
+async function inPage(send, body) {
+  const r = await send('Runtime.evaluate', {
+    expression: `(async () => { const $ = id => document.getElementById(id);
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const key = (el, code, type = 'keydown') => {
+        const ev = new KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true });
+        el.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      };
+      // Changes a setting as the user would.
+      const set = (id, v) => {
+        const el = $(id);
+        if (el.type === 'checkbox') el.checked = v; else el.value = v;
+        el.dispatchEvent(new Event('change'));
+      };
+      // Whether a filter menu changes the picture on screen. All in one turn, so
+      // no new frame comes between.
+      const shows = id => {
+        const old = $(id).value;
+        set(id, 'sharp'); const plain = $('screen').toDataURL();
+        set(id, 'crt'); const crt = $('screen').toDataURL();
+        set(id, old);
+        return plain !== crt;
+      };
+      ${body} })()`,
+    awaitPromise: true, returnByValue: true,
+  });
+  if (r.result?.exceptionDetails)
+    throw new Error(r.result.exceptionDetails.exception?.description ||
+      r.result.exceptionDetails.text);
+  return r.result?.result?.value;
+}
+
+// The checks that need nothing but the page, in order: each goes on from where
+// the last one left the player. A body passes if it returns true.
+const checks = [
+  ['page starts without starting any core', `
+    return performance.getEntriesByType('resource').filter(e => e.name.endsWith('.wasm'))
+      .length === 0;`],
+  ['player keys leave the browser alone with no game',
+    `return key(document.body, 'F5') === false;`],
+  ['controls show 12 SNES buttons and 8 NES buttons', `
+    const ms = $('map-system');
+    ms.value = 'snes'; ms.dispatchEvent(new Event('change'));
+    const snes = $('mapping').rows.length === 12 && $('mapping-none').hidden;
+    ms.value = 'nes'; ms.dispatchEvent(new Event('change'));
+    return snes && $('mapping').rows.length === 8;`],
+  ['the Test system loads', `
+    $('test-system').click(); await sleep(800);
+    return $('status').textContent.includes('loaded') && $('screen').getAttribute('aria-label')
+      .includes('Test system');`],
+  ['picture presets set their group\'s settings, and keep your own mix', `
+    const stored = () => JSON.parse(localStorage.getItem('multi-emu-settings'));
+    const tv = () => [$('tv-preset').value, $('filter').value, $('tv-cable').value].join();
+    const hand = () => [$('handheld-preset').value, $('handheld-filter').value,
+      $('ghosting').checked, !!stored().lcdColors.gb, !!stored().lcdColors.gba].join();
+    const got = [tv(), $('tv-preset').options.length, $('handheld-preset').options.length];
+    set('tv-preset', 'oldtv'); got.push(tv(), hand());
+    set('handheld-preset', 'handheld'); got.push(tv(), hand());
+    set('filter', 'smooth'); got.push(tv(), hand());
+    set('tv-preset', 'goodtv'); got.push(tv());
+    set('ghosting', false); set('handheld-preset', 'sharp'); got.push(hand());
+    set('tv-preset', 'own'); set('handheld-preset', 'own'); got.push(tv(), hand());
+    set('tv-preset', 'sharp'); set('handheld-preset', 'sharp'); got.push(tv(), hand());
+    const want = ['sharp,sharp,off', 3, 2, 'oldtv,crt,composite', 'sharp,sharp,false,false,false',
+      'oldtv,crt,composite', 'handheld,lcd,true,true,true',
+      'own,smooth,composite', 'handheld,lcd,true,true,true', 'goodtv,crt,svideo',
+      'sharp,sharp,false,false,false', 'own,smooth,composite', 'own,lcd,false,true,true',
+      'sharp,sharp,off', 'sharp,sharp,false,false,false'];
+    if (got.join(' ') !== want.join(' ')) throw new Error(got.join(' '));
+    return true;`],
+  ['the Test system is shown with the television filter', `
+    return shows('filter') && !shows('handheld-filter');`],
+  ['controls keep their own keys; other keys reach the game', `
+    $('volume').focus(); const range = key($('volume'), 'ArrowRight');
+    $('pause').focus(); const enter = key($('pause'), 'Enter'), arrow = key($('pause'), 'ArrowUp');
+    document.activeElement.blur();
+    return range === false && enter === false && arrow === true;`],
+  ['save state, then load it', `
+    $('state-save').click(); await sleep(600);
+    const saved = !$('slot').options[0].text.includes('empty');
+    $('state-load').click(); await sleep(300);
+    return saved && $('status').textContent.startsWith('Loaded slot');`],
+  ['fast forward turns on and off', `
+    $('fast').click(); await sleep(1300);
+    const on = $('fast').getAttribute('aria-pressed') === 'true' && $('speed-badge')
+      .textContent.startsWith('Fast forward');
+    $('fast').click(); await sleep(100);
+    return on && $('fast').getAttribute('aria-pressed') === 'false';`],
+  ['a player key can be changed, and works', `
+    const row = () => [...$('hotkey-table')
+      .rows].find(r => r.cells[0].textContent === 'Pause or resume');
+    row().querySelector('button').click(); await sleep(50);
+    key(window, 'KeyP');
+    await sleep(100);
+    key(window, 'KeyP', 'keyup');
+    await sleep(50);
+    const shown = row().cells[1].querySelector('.combo').textContent === 'P';
+    key(window, 'KeyP'); await sleep(100); key(window, 'KeyP', 'keyup');
+    const paused = $('pause').textContent === 'Resume';
+    key(window, 'KeyP'); await sleep(100); key(window, 'KeyP', 'keyup');
+    $('hotkeys-reset').click();
+    return shown && paused && $('pause').textContent === 'Pause';`],
+  ['a shortcut can be a key combination, and a key of it alone does nothing', `
+    const row = () => [...$('hotkey-table')
+      .rows].find(r => r.cells[0].textContent === 'Pause or resume');
+    row().querySelector('button').click(); await sleep(50);
+    key(window, 'ShiftLeft'); key(window, 'KeyO'); await sleep(50);
+    key(window, 'KeyO', 'keyup'); key(window, 'ShiftLeft', 'keyup'); await sleep(50);
+    const shown = row().cells[1].querySelector('.combo').textContent === 'Left Shift + O';
+    key(window, 'KeyO'); await sleep(50); key(window, 'KeyO', 'keyup');
+    const alone = $('pause').textContent === 'Pause';
+    key(window, 'ShiftLeft');
+    key(window, 'KeyO');
+    await sleep(50);
+    key(window, 'KeyO', 'keyup');
+    key(window, 'ShiftLeft', 'keyup');
+    const paused = $('pause').textContent === 'Resume';
+    key(window, 'F3'); await sleep(50); key(window, 'F3', 'keyup');
+    const oldGone = $('pause').textContent === 'Resume';
+    key(window, 'ShiftLeft');
+    key(window, 'KeyO');
+    await sleep(50);
+    key(window, 'KeyO', 'keyup');
+    key(window, 'ShiftLeft', 'keyup');
+    $('hotkeys-reset').click();
+    return shown && alone && paused && oldGone && $('pause').textContent === 'Pause';`],
+  ['the settings panel closes and opens, and messages show over the game while it is closed', `
+    $('panel-toggle').click(); await sleep(50);
+    const closed = $('panel').hidden && $('panel-toggle').getAttribute('aria-expanded') === 'false';
+    $('reset').click(); await sleep(50);
+    const toast = !$('toast').hidden && $('toast').textContent === 'Reset.';
+    $('panel-toggle').click(); await sleep(50);
+    return closed && toast && !$('panel').hidden && $('toast').hidden;`],
+  ['a shorter save file is filled out; a longer one is refused with both sizes', `
+    const importSave = async n => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(n)], 'x.sav'));
+      $('save-import').files = dt.files;
+      $('save-import').dispatchEvent(new Event('change'));
+      await sleep(400);
+      return $('status').textContent;
+    };
+    const shorter = await importSave(32), longer = await importSave(100);
+    return shorter.includes('filled with zeros') && longer.includes('100 bytes') &&
+      longer.includes('64');`],
+  ['a damaged game file is refused and the game keeps running', `
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(100)], 'broken.gb'));
+    $('stage').dispatchEvent(new DragEvent('drop',
+      { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await sleep(800);
+    return $('status').className === 'error' && $('game-title')
+      .textContent.includes('Test system');`],
+  ['loading another game while one runs switches to it', `
+    $('test-system').click(); await sleep(800);
+    return $('status').className === 'ok' && $('status').textContent.includes('loaded') &&
+           $('game-title').textContent.includes('Test system');`],
+  ['a failed save write warns, and switching games asks first', `
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function () {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+    for (let i = 0; i < 3; i++) {
+      key(window, 'Enter');
+      await sleep(200);
+      key(window, 'Enter', 'keyup');
+      await sleep(200);
+    }
+    await sleep(2600);
+    const warned = !$('save-warning').hidden;
+    let asked = false;
+    window.confirm = () => { asked = true; return false; };
+    $('test-system').click(); await sleep(800);
+    const kept = $('status').textContent.startsWith('Kept');
+    IDBObjectStore.prototype.put = put;
+    await sleep(2600);
+    return warned && asked && kept && $('save-warning').hidden;`],
+  ['storage that does not answer is reported, and a save that could not be read is never written ' +
+    'over', `
+    // raw opens the player's storage, all lists every save in it, play starts
+    // the Test system, and count plays until its save has changed and been
+    // written.
+    const raw = () => new Promise(r => {
+      const q = indexedDB.open('multi-emu');
+      q.onsuccess = () => r(q.result);
+    });
+    const all = async () => {
+      const db = await raw(), q = db.transaction('saves').objectStore('saves').getAll();
+      const v = await new Promise(r => { q.onsuccess = () => r(q.result); });
+      db.close();
+      return JSON.stringify(v.map(x => [x.updated, [...x.bytes].slice(0, 64)]));
+    };
+    const play = async () => { $('test-system').click(); await sleep(900); };
+    const count = async () => {
+      for (let i = 0; i < 3; i++) {
+        key(window, 'Enter');
+        await sleep(200);
+        key(window, 'Enter', 'keyup');
+        await sleep(200);
+      }
+      await sleep(2600);
+    };
+    const got = [], asked = [], ask = window.confirm; let answer = true;
+    window.confirm = m => { asked.push(m); return answer; };
+    await play();
+    await count();
+    $('close-game').click();
+    await sleep(600);
+    // The save is there but can't be read; then it can again.
+    const before = await all(), get = IDBObjectStore.prototype.get; asked.length = 0;
+    IDBObjectStore.prototype.get = function (...x) {
+      if (this.name === 'saves') throw new Error('made up');
+      return get.apply(this, x);
+    };
+    await play(); IDBObjectStore.prototype.get = get;
+    got.push(before.length > 20, asked.length === 1 && asked[0].includes('could not be read'),
+      $('status').textContent.includes('without its save'));
+    await count(); got.push(await all() === before, !$('save-warning').hidden);
+    answer = false;
+    $('close-game').click();
+    await sleep(500);
+    got.push($('game-title').textContent !== '');
+    const click = HTMLAnchorElement.prototype.click;
+    let file = '';
+    HTMLAnchorElement.prototype.click = function () { file = this.download; };
+    answer = true;
+    $('close-game').click();
+    await sleep(500);
+    HTMLAnchorElement.prototype.click = click;
+    got.push(file.endsWith('.sav'), $('game-title').textContent === '', await all() === before);
+    // Another tab holds the storage while it is being erased.
+    const other = await raw(), gone = new Promise(r => {
+      indexedDB.deleteDatabase('multi-emu').onsuccess = r;
+    });
+    asked.length = 0;
+    answer = false;
+    await sleep(200);
+    $('test-system').click();
+    await sleep(6500);
+    got.push(asked.length === 1 && asked[0].includes("isn't answering"),
+      $('game-title').textContent === '',
+      $('status').textContent.includes('was not opened'));
+    other.close();
+    await gone;
+    await sleep(300);
+    asked.length = 0;
+    await play();
+    await count();
+    got.push(!asked.length, $('game-title').textContent !== '', (await all()).length > 20);
+    window.confirm = ask;
+    if (!got.every(Boolean))
+      throw new Error(got.join() + ' ' + asked.join('|') + ' ' + $('status').textContent);
+    return true;`],
+  ['Close game shows the start screen again', `
+    $('close-game').click(); await sleep(400);
+    return !$('placeholder').hidden && $('game-title').textContent === '' && $('close-game')
+      .disabled &&
+           $('pause').disabled && $('status').textContent.startsWith('Closed');`],
+  ['cheats export to a file, and an import replaces the list after asking', `
+    const rom = new Uint8Array(32768); rom.set([0x18, 0xFE], 0x100);   // an endless loop
+    let sum = 0; for (let i = 0x134; i < 0x14D; i++) sum = sum - rom[i] - 1 & 255;
+    rom[0x14D] = sum;
+    const give = async (id, name, data, event) => {
+      const dt = new DataTransfer(); dt.items.add(new File([data], name));
+      if (event === 'drop') $(id).dispatchEvent(new DragEvent('drop',
+        { dataTransfer: dt, bubbles: true, cancelable: true }));
+      else { $(id).files = dt.files; $(id).dispatchEvent(new Event('change')); }
+      await sleep(700);
+    };
+    await give('stage', 'made up.gb', rom, 'drop');
+    const noneYet = $('cheats-export').disabled;
+    const add = async (name, code) => {
+      $('cheat-name').value = name;
+      $('cheat-code').value = code;
+      $('cheat-add').click();
+      await sleep(200);
+    };
+    await add('Lives', '010238CD\\n020239CD'); await add('Coins', 'C100:05');
+    $('cheat-list').querySelectorAll('input')[1].click(); await sleep(200);
+    const shown = () => [...$('cheat-list').children].map(li => li.querySelector('label > div')
+      .firstChild.data + li.querySelector('input').checked).join();
+    const before = shown();
+    let blob, name; const make = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
+    URL.createObjectURL = b => { blob = b; return make.call(URL, b); };
+    HTMLAnchorElement.prototype.click = function () { name = this.download; };
+    $('cheats-export').click();
+    URL.createObjectURL = make; HTMLAnchorElement.prototype.click = click;
+    const file = await blob.text();
+    let asked = 0, answer = false; window.confirm = () => { asked++; return answer; };
+    $('cheat-list').querySelectorAll('button')[1].click(); await sleep(200);
+    await add('Extra', 'C200:07');
+    const changed = shown();
+    await give('cheats-import', name, file);
+    const canceled = asked === 1 && shown() === changed;
+    answer = true;
+    await give('cheats-import', name, file);
+    const after = shown(), said = $('status').textContent;
+    await give('cheats-import', 'other.cht', 'cheats = 1\\ncheat0_code = "7E0DBE63"\\n');
+    const refused = $('status').className === 'error' && shown() === before && asked === 2;
+    while ($('cheat-list').children.length) {
+      $('cheat-list').querySelectorAll('button')[1].click();
+      await sleep(150);
+    }
+    await give('cheats-import', name, file);
+    const intoEmpty = shown() === before && asked === 2;
+    $('close-game').click(); await sleep(400);
+    await give('stage', 'made up.gb', rom, 'drop');
+    const stored = shown() === before;
+    $('close-game').click(); await sleep(400);
+    const good = noneYet && name === 'made up.cht' && before === 'Livestrue,Coinsfalse' &&
+      changed === 'Coinsfalse,Extratrue' && canceled && after === before &&
+        said.startsWith('2 cheats imported') &&
+      refused && intoEmpty && stored;
+    if (!good)
+      throw new Error(JSON.stringify({ noneYet, name, before, changed, canceled, after, said,
+        refused, intoEmpty, stored, asked }));
+    return true;`],
+];
+
+// ---- files dropped from the disk ----
+
+// Drops real files and folders from the disk on an element, as a drag from
+// the file manager does. Only the DevTools protocol can: a page can't make
+// folder entries itself.
+async function dropOn(send, id, paths) {
+  const [x, y] = await inPage(send, `
+    const box = document.getElementById('${id}'), el = box.querySelector('summary') ?? box;
+    el.scrollIntoView({ block: 'center' });
+    await sleep(100);
+    const b = el.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2];`);
+  const data = { items: [], files: paths, dragOperationsMask: 1 };
+  for (const type of ['dragEnter', 'dragOver', 'drop'])
+    await send('Input.dispatchDragEvent', { type, x, y, data });
+  await new Promise(r => setTimeout(r, 1500));
+}
+
+// Made-up files a core accepts as a GBA BIOS (16 KiB, starting with a
+// branch), in a folder's subfolder beside files to leave out.
+async function dropChecks(send) {
+  const dir = mkdtempSync(join(tmpdir(), 'multi-emu-drop-'));
+  const bios = new Uint8Array(16384); bios[3] = 0xEA;
+  const folder = join(dir, 'My BIOS');
+  mkdirSync(join(folder, 'gba'), { recursive: true });
+  writeFileSync(join(folder, 'gba', 'made up.bin'), bios);
+  writeFileSync(join(folder, 'notes.txt'), 'not a BIOS');
+  writeFileSync(join(folder, 'gba', '.hidden.bin'), bios.map((v, i) => i === 9 ? 1 : v));
+  writeFileSync(join(dir, 'loose.bin'), bios);
+  // Two made-up Game Boy boot files: they only switch themselves off. (The
+  // second is another version of the first; one is kept.)
+  const boot = new Uint8Array(256);
+  boot.set([0x31, 0xFE, 0xFF]);
+  boot.set([0x3E, 0x01, 0xE0, 0x50], 0xFC);
+  mkdirSync(join(dir, 'boot'));
+  writeFileSync(join(dir, 'boot', 'a.bin'), boot);
+  boot[8] = 0x3C;
+  writeFileSync(join(dir, 'boot', 'b.bin'), boot);
+  const card = `[...document.querySelectorAll('.bios-file-name')].map(e => e.textContent)`;
+  const results = [];
+  const check = async (label, body) => {
+    try {
+      results.push([label, await inPage(send, body) === true]);
+    } catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  try {
+    await inPage(send, `$('bios').open = false; return true;`);
+    await dropOn(send, 'bios', [folder]);
+    await check('a folder dropped on the closed BIOS section adds its BIOS', `
+      return $('bios').open && !$('bios').classList.contains('dragging') && $('status')
+        .textContent.includes('Game Boy Advance: set to made up.bin') &&
+             ${card}.join() === 'made up.bin' && $('library').hidden;`);
+    await inPage(send,
+      `$('bios').querySelector('.bios-file button').click(); await sleep(400); return true;`);
+    await dropOn(send, 'bios', [join(dir, 'loose.bin')]);
+    await check('a file dropped on the BIOS section is added too',
+      `return ${card}.join() === 'loose.bin';`);
+    await dropOn(send, 'bios', [join(folder, 'notes.txt')]);
+    await check('a file that is no BIOS is refused, and the BIOS kept',
+      `return $('status').className === 'error' && ${card}.join() === 'loose.bin';`);
+    await dropOn(send, 'test-system', [join(folder, 'notes.txt')]);
+    await check('a drop elsewhere leaves the player open',
+      `return !!$('stage') && ${card}.join() === 'loose.bin';`);
+    await inPage(send,
+      `$('bios').querySelector('.bios-file button').click(); await sleep(400); return true;`);
+    await dropOn(send, 'bios', [join(dir, 'boot')]);
+    await check('a boot file is added once, and Game Boy games use the chosen console', `
+      const cards = ${card}.join(), meta = document.querySelector('.bios-file').textContent;
+      // monochrome, an endless loop
+      const rom = new Uint8Array(32768); rom.set([0x18, 0xFE], 0x100);
+      let sum = 0; for (let i = 0x134; i < 0x14D; i++) sum = sum - rom[i] - 1 & 255;
+      rom[0x14D] = sum;
+      const drop = async () => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([rom], 'made up.gb'));
+        $('stage').dispatchEvent(new DragEvent('drop',
+          { dataTransfer: dt, bubbles: true, cancelable: true }));
+        await sleep(700);
+      };
+      const choose = v => {
+        $('gb-model').value = v;
+        $('gb-model').dispatchEvent(new Event('change'));
+      };
+      await drop();
+      const loaded = $('status').textContent, gray = $('lcd-colors').disabled;
+      $('state-save').click(); await sleep(400);
+      choose('2');
+      const told = $('status').textContent;
+      $('power').click();
+      await sleep(300);
+      const color = !$('lcd-colors').disabled;
+      $('state-load').click(); await sleep(400);
+      const refused = $('status').textContent;
+      choose('0'); $('power').click(); await sleep(300);
+      $('state-load').click(); await sleep(400);
+      const back = $('status').className === 'ok' && $('lcd-colors').disabled;
+      const screens = [shows('handheld-filter'), shows('filter')];
+      choose('4'); screens.push(shows('handheld-filter'));       // not before the power cycle
+      $('power').click(); await sleep(300);
+      screens.push(shows('handheld-filter'), shows('filter'));
+      choose('0');
+      $('close-game').click(); await sleep(300);
+      document.querySelector('.bios-file button').click(); await sleep(300);
+      const good = cards === 'Game Boy boot file' && meta.includes('a.bin') &&
+        loaded.includes('a.bin') && gray &&
+        told.includes('Power cycle') && color &&
+        refused.includes('running on a Game Boy.') && back &&
+        screens.join() === 'true,false,true,false,true';
+      if (!good)
+        throw new Error(JSON.stringify({ cards, meta, loaded, gray, told, color, refused, back,
+          screens }));
+      return true;`);
+    await check('a European NES game runs at 50 Hz, and the setting changes that at a power cycle',
+      `
+      const rom = new Uint8Array(16 + 0x8000 + 0x2000); rom.set([0x4E, 0x45, 0x53, 0x1A, 2, 1]);
+      rom.set([0x4C, 0x00, 0x80], 16); rom.set([0, 0x80, 0, 0x80, 0, 0x80], 16 + 0x7FFA);
+      const dt = new DataTransfer(); dt.items.add(new File([rom], 'made up (Europe).nes'));
+      const kept = { instantiate: WebAssembly.instantiate };
+      let e;                                                     // the running core's exports
+      WebAssembly.instantiate = async (...x) => {
+        const r = await kept.instantiate.apply(WebAssembly, x);
+        e = (r.instance || r).exports;
+        return r;
+      };
+      const speed = () => {
+        const v = new DataView(e.memory.buffer, e.emu_info());
+        return Math.round(v.getUint32(32, true) / v.getUint32(36, true));
+      };
+      $('stage').dispatchEvent(new DragEvent('drop',
+        { dataTransfer: dt, bubbles: true, cancelable: true }));
+      await sleep(700);
+      const loaded = $('status').textContent, first = speed();
+      const choose = v => {
+        $('nes-region').value = v;
+        $('nes-region').dispatchEvent(new Event('change'));
+      };
+      choose('1');
+      const told = $('status').textContent;
+      $('power').click();
+      await sleep(300);
+      const cycled = $('status').textContent, second = speed();
+      choose('0');
+      WebAssembly.instantiate = kept.instantiate;
+      $('close-game').click(); await sleep(300);
+      if (!(loaded.includes('loaded') && told.includes('Power cycle') &&
+        cycled.includes('Power cycled') &&
+        first === 50 && second === 60)) throw new Error(JSON.stringify({ loaded, told, cycled,
+          first, second }));
+      return true;`);
+    await check('a Nintendo 64 game: its controls and stick, its paks, saves, states and cheats', `
+      const rom = Uint8Array.from(atob('${Buffer.from(nintendo64()).toString('base64')}'),
+        c => c.charCodeAt(0));
+      const kept = WebAssembly.instantiate; let e;
+      WebAssembly.instantiate = async (...x) => {
+        const r = await kept.apply(WebAssembly, x);
+        e = (r.instance || r).exports;
+        return r;
+      };
+      const dt = new DataTransfer(); dt.items.add(new File([rom], 'made up.z64'));
+      $('stage').dispatchEvent(new DragEvent('drop',
+        { dataTransfer: dt, bubbles: true, cancelable: true }));
+      await sleep(1500);
+      WebAssembly.instantiate = kept;
+      const got = {}, m = a => new Uint8Array(e.memory.buffer)[e.emu_ram_find(a)],
+        word = a => [0, 1, 2, 3].map(i => m(a + i).toString(16).padStart(2, '0')).join('');
+      got.loaded = $('status').textContent;
+      got.rows = [...$('mapping')
+        .rows].map(r => r.cells[0].textContent + ' ' + r.cells[1].textContent).join('; ');
+      key(window, 'ArrowUp');
+      key(window, 'KeyX');
+      key(window, 'KeyS');
+      key(window, 'KeyI');
+      await sleep(200);
+      got.pad = word(0x80300104);
+      for (const k of ['ArrowUp', 'KeyX', 'KeyS', 'KeyI']) key(window, k, 'keyup');
+      await sleep(200); got.rest = word(0x80300104);
+      // Another pak, chosen in the panel, is in the controller at once and is
+      // remembered for this game.
+      const pak = v => { $('n64-pak').value = v; $('n64-pak').dispatchEvent(new Event('change')); };
+      got.pak = [!$('extras').hidden, $('n64-pak').selectedOptions[0].text,
+        $('extras-rumble').hidden];
+      pak('pak');
+      got.swapped = [$('extras-rumble').hidden, $('status').textContent, e.emu_cart_extras(),
+        Object.values(JSON.parse(localStorage.getItem('multi-emu-settings')).n64Paks).join()];
+      pak('auto');
+      got.auto = [e.emu_cart_extras(),
+        JSON.stringify(JSON.parse(localStorage.getItem('multi-emu-settings')).n64Paks)];
+      $('pause').click(); await sleep(100); const at = word(0x80300100);
+      $('state-save').click(); await sleep(1500); got.saved = $('status').textContent;
+      const db = await new Promise(r => {
+        const q = indexedDB.open('multi-emu');
+        q.onsuccess = () => r(q.result);
+      });
+      const all = await new Promise(r => {
+        const q = db.transaction('states').objectStore('states').getAll();
+        q.onsuccess = () => r(q.result);
+      });
+      db.close();
+      // The state is packed small in the storage, and brings the game back.
+      const rec = all.find(x => x.name === 'made up.z64');
+      got.small = [rec.packed > 9e6, rec.bytes.length < 1e6];
+      $('pause').click();
+      await sleep(500);
+      const on = word(0x80300100);
+      $('pause').click();
+      await sleep(100);
+      $('state-load').click(); await sleep(1000);
+      got.back = [$('status').textContent, on !== at,
+        parseInt(word(0x80300100), 16) - parseInt(at, 16) < 60];
+      if ($('pause').textContent === 'Resume') $('pause').click();
+      got.size = [$('screen').width > 0, e.emu_video_width(), e.emu_video_height()];
+      $('close-game').click(); await sleep(300);
+      const right = got.loaded.includes('Nintendo 64') && got.rows.includes('Z S;') &&
+        got.rows.includes('C up I') &&
+        got.rows.includes('Stick up ↑') && got.rows.split(';').length === 18 &&
+        got.pad === 'a0080050' && got.rest === '00000000' &&
+          got.pak.join() === 'true,Automatic (Rumble Pak),false' &&
+          got.swapped[0] && got.swapped[2] === 0 && got.swapped[3] === 'pak' &&
+        got.auto.join() === '4,{}' && got.saved.startsWith('Saved') && got.small.every(Boolean) &&
+          got.back[0].startsWith('Loaded') && got.back[1] && got.back[2];
+      if (!right) throw new Error(JSON.stringify(got));
+      return true;`);
+    await check('a Nintendo 64 game\'s Transfer Paks: Game Boy games, their saves kept safe, and ' +
+      'rumble in each controller', `
+      const rom = Uint8Array.from(atob('${Buffer.from(pakCheck()).toString('base64')}'),
+        c => c.charCodeAt(0));
+      const kept = WebAssembly.instantiate, pads = navigator.getGamepads;
+      let e;
+      const shook = [0, 0, 0];
+      WebAssembly.instantiate = async (...x) => {
+        const r = await kept.apply(WebAssembly, x);
+        e = (r.instance || r).exports;
+        return r;
+      };
+      const play = async () => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([rom], 'paks.z64'));
+        $('stage').dispatchEvent(new DragEvent('drop',
+          { dataTransfer: dt, bubbles: true, cancelable: true }));
+        await sleep(1200);
+      };
+      // gb makes a cartridge file, hash is its key in the storage, and save and
+      // saved write and read its save there.
+      const gb = (name, fill, ram = 2) => {
+        const b = new Uint8Array(0x8000).fill(fill);
+        b[0x104] = 0xCE;
+        b[0x105] = 0xED;
+        b[0x106] = 0x66;
+        b[0x143] = 0;
+        b[0x147] = 0x1B;
+        b[0x149] = ram;
+        return new File([b], name);
+      };
+      const hash = async f => 'gb:' + [...new Uint8Array(await crypto.subtle.digest('SHA-256',
+        await f.arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('');
+      const store = async (mode, use) => {
+        const db = await new Promise(r => {
+          const q = indexedDB.open('multi-emu');
+          q.onsuccess = () => r(q.result);
+        });
+        const q = use(db.transaction('saves', mode).objectStore('saves'));
+        const v = await new Promise(r => { q.onsuccess = () => r(q.result); });
+        db.close();
+        return v;
+      };
+      const save = (f, bytes) => hash(f)
+        .then(k => store('readwrite',
+          s => s.put({ bytes, updated: Date.now(), core: 'gb', name: f.name }, k))),
+        saved = f => hash(f).then(k => store('readonly', s => s.get(k)));
+      // One controller's row in the panel: pak chooses its pak, give chooses a
+      // file, and mem reads the cartridge's save in the core.
+      const row = port => $('pak-rows').children[port],
+        note = port => row(port).querySelector('.hint').textContent;
+      const pak = async (port, v) => {
+        const s = row(port).querySelector('select');
+        s.value = v;
+        s.dispatchEvent(new Event('change'));
+        await sleep(200);
+      };
+      const give = async (port, f) => {
+        const dt = new DataTransfer();
+        dt.items.add(f);
+        const i = row(port).querySelector('input');
+        i.files = dt.files;
+        i.dispatchEvent(new Event('change'));
+        await sleep(400);
+      };
+      const mem = (port, i) => new Uint8Array(e.memory.buffer, e.emu_gb_cart_save(port) + i, 1),
+        want = (what, ok) => {
+        if (!ok) throw new Error(what + ': ' + $('status').textContent + ' | ' + note(0));
+      };
+      const one = gb('one.gb', 1), two = gb('two.gb', 2), odd = gb('odd.gb', 3);
+      await save(one, new Uint8Array(0x2000).fill(0x55));
+      await save(odd, new Uint8Array(0x9000).fill(0x66));
+      // Three pretend controllers that count how often they shake.
+      const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
+      navigator.getGamepads = () => [0, 1,
+        2].map(i => ({ id: 'made up ' + i, index: i, mapping: 'standard', connected: true,
+          axes: [0, 0, 0, 0], buttons,
+        vibrationActuator: { playEffect: async () => { shook[i]++; }, reset: async () => {} } }));
+      try {
+        await play();
+        want('rows', [0, 1, 2, 3].map(p => row(p).hidden).join() === 'false,false,false,true' &&
+          row(1)
+          .querySelector('select').options.length === 3);
+        await pak(0, 'transfer');
+        want('empty', !row(0).querySelector('.gb-slot').hidden && note(0).startsWith('Choose'));
+        await give(0, one);
+        want('its save is there', note(0)
+          .startsWith('one.gb') && e.emu_gb_cart_save_size(0) === 0x2000 && mem(0, 5)[0] === 0x55);
+        mem(0, 5)[0] = 0xAA; await sleep(2600);
+        const back = await saved(one);
+        want('and what the game writes is kept',
+          back.bytes[5] === 0xAA && back.bytes[6] === 0x55 && back.name === 'one.gb');
+        await pak(1, 'transfer');
+        await give(1, one);
+        want('one game, one pak', $('status')
+          .textContent.includes('already in controller 1') && !e.emu_gb_cart_save_size(1));
+        await give(1, odd);
+        want('a save that does not fit',
+          !e.emu_gb_cart_save_size(1) && (await saved(odd)).bytes.length === 0x9000);
+        await give(1, new File([rom], 'x.z64'));
+        want('not a Game Boy game', $('status').textContent.includes("isn't a Game Boy game"));
+        // From the library, which finds it again next time.
+        const dt = new DataTransfer();
+        dt.items.add(two);
+        $('lib-add-input').files = dt.files;
+        $('lib-add-input').dispatchEvent(new Event('change'));
+        await sleep(600);
+        row(1).querySelector('.buttons button').click(); await sleep(200);
+        want('the library offers it', !$('library').hidden && $('lib-pick')
+          .textContent.includes('controller 2') && $('lib-list').children.length === 1);
+        $('lib-list').querySelector('button').click(); await sleep(500);
+        want('chosen', $('library').hidden && $('lib-pick').textContent && note(1)
+          .startsWith('two.gb') && $('game-title').textContent.includes('paks'));
+        mem(1, 9)[0] = 0x77; $('close-game').click(); await sleep(500);
+        want('kept on closing', (await saved(two)).bytes[9] === 0x77);
+        await play();
+        want('put back', note(1).startsWith('two.gb') && mem(1, 9)[0] === 0x77 && note(0)
+          .includes("couldn't be read"));
+        // Rumble: the third controller's motor only.
+        const at = i => e.emu_ram_find(0x80300000 + i), m = () => new Uint8Array(e.memory.buffer),
+          bytes = [0, 0, 35, 1, 3, 0xC0, 0, ...Array(32).fill(1), 0, 0xFE];
+        const s2 = async () => {
+          bytes.forEach((x, i) => { m()[at(i)] = x; });
+          m()[at(63)] = 1;
+          m()[at(0x43)] = 1;
+          await sleep(500);
+        };
+        if (!$('rumble').checked) $('rumble').click();
+        await s2();
+        want('rumble ' + shook + ' ' + e.emu_port_rumble(2),
+          shook[2] > 1 && !shook[0] && !shook[1]);
+        await pak(0, 'auto');
+        await pak(1, 'auto');
+        const chosen = JSON.parse(localStorage.getItem('multi-emu-settings')).n64Paks;
+        want('settings cleared', JSON.stringify(chosen) === '{}');
+        $('close-game').click(); await sleep(300);
+        for (const b of [...$('lib-folders').querySelectorAll('button')])
+          if (b.textContent === 'Remove') {
+          b.click();
+          await sleep(150);
+        }
+        for (const f of [one, two, odd])
+          await hash(f).then(k => store('readwrite', s => s.delete(k)));
+        if (!$('library').hidden) $('lib-close').click();
+      } finally {
+        WebAssembly.instantiate = kept;
+        navigator.getGamepads = pads;
+        window.dispatchEvent(new Event('gamepaddisconnected'));
+      }
+      return true;`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  return results;
+}
+
+// ---- storage from an earlier visit, backups, clocks and extras ----
+
+// What was kept from an earlier visit is tested when the page opens.
+async function reopenChecks(send) {
+  const dir = mkdtempSync(join(tmpdir(), 'multi-emu-lib-'));
+  // an empty NES cartridge
+  const rom = new Uint8Array(16 + 16384 + 8192); rom.set([0x4E, 0x45, 0x53, 0x1A, 1, 1]);
+  mkdirSync(join(dir, 'Kept games')); writeFileSync(join(dir, 'Kept games', 'made up.nes'), rom);
+  // Pasted into the checks below: opens the storage, and reads a whole store of
+  // it.
+  const db = `const db = await new Promise(r => {
+      const q = indexedDB.open('multi-emu');
+      q.onsuccess = () => r(q.result);
+    });
+    const all = (store, get) => new Promise(r => {
+      const q = db.transaction(store).objectStore(store)[get]();
+      q.onsuccess = () => r(q.result);
+    });`;
+  const reopen = async () => {
+    await send('Page.reload');
+    await new Promise(r => setTimeout(r, 2000));
+  };
+  const results = [];
+  const check = async (label, body) => {
+    try {
+      results.push([label, await inPage(send, body) === true]);
+    } catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  try {
+    // One folder that works, then records of a folder and BIOS files that
+    // don't.
+    await dropOn(send, 'stage', [join(dir, 'Kept games')]);
+    await inPage(send, `${db}
+      const t = db.transaction(['library', 'bios'], 'readwrite'), good = new Uint8Array(16384);
+      good[3] = 0xEA;
+      t.objectStore('library').put({ id: 'dead', name: 'Dead folder', handle: null,
+        games: [{ path: 'x.gb', name: 'x.gb', kind: 'gb', size: 9 }], scanned: 1 }, 'dead');
+      t.objectStore('bios').put({ bytes: good, name: 'good.bin', added: 1 }, 'gba');
+      const boot = new Uint8Array(256); boot.set([0x31, 0xFE, 0xFF]); boot.set([0xE0, 0x50], 0xFE);
+      t.objectStore('bios').put({ files: [{ name: 'broken.bin', bytes: new Uint8Array(7),
+        added: 1 },
+        { name: 'boot.bin', bytes: boot, label: 'Game Boy boot file', added: 1 }] }, 'gb');
+      t.objectStore('bios').put({ name: 'empty.bin', added: 1 }, 'test');
+      await new Promise(r => { t.oncomplete = r; });
+      db.close();
+      return true;`);
+    await reopen();
+    await check('reopening clears folders and BIOS files that no longer work, and keeps the rest',
+      `${db}
+      const folders = (await all('library', 'getAll')).map(f => f.name).join(),
+        bios = (await all('bios', 'getAllKeys')).join(), said = $('status').textContent;
+      const gb = await new Promise(r => {
+        const q = db.transaction('bios').objectStore('bios').get('gb');
+        q.onsuccess = () => r(q.result.files.map(f => f.name).join());
+      });
+      db.close();
+      const shown = [...document.querySelectorAll('.lib-folder > span:first-child')].map(e =>
+        e.textContent).join();
+      const good = folders === 'Kept games' && shown === folders && bios === 'gb,gba' &&
+        gb === 'boot.bin' &&
+        said.includes('Dead folder') && said.includes('broken.bin, empty.bin') &&
+          !said.includes('good.bin');
+      if (!good) throw new Error(JSON.stringify({ folders, shown, bios, gb, said }));
+      return true;`);
+    await reopen();
+    await check('with nothing to clear, reopening says nothing',
+      `return $('status').textContent === '' && document.querySelectorAll('.lib-folder').length ` +
+        `=== 1;`);
+    rmSync(join(dir, 'Kept games'), { recursive: true });
+    await reopen();
+    await check('a folder that was deleted is cleared too, or when next used', `
+      const at = document.querySelector('#lib-list button');
+      if (at) { at.click(); await sleep(600); }
+      return document.querySelectorAll('.lib-folder').length === 0 && $('status')
+        .textContent.includes('Kept games');`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  return results;
+}
+
+// Exports everything, wipes the player, and imports it again.
+async function backupChecks(send) {
+  const results = [];
+  const check = async (label, body) => {
+    try {
+      results.push([label, await inPage(send, body) === true]);
+    } catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  // Pasted into the checks below: dump is everything stored, as text to
+  // compare; give imports a file; zip is the backup made earlier, kept while
+  // the page reloads.
+  const helpers = `
+    const dump = async () => {
+      const db = await new Promise(r => {
+        const q = indexedDB.open('multi-emu');
+        q.onsuccess = () => r(q.result);
+      });
+      const get = (s, m) => new Promise(r => {
+        const q = db.transaction(s).objectStore(s)[m]();
+        q.onsuccess = () => r(q.result);
+      });
+      const out = {};
+      for (const s of ['saves', 'states', 'cheats', 'bios']) {
+        const k = await get(s, 'getAllKeys'), v = await get(s, 'getAll');
+        out[s] = k.map((key, i) => [key, v[i]]).filter(([, v]) => !Array.isArray(v) || v.length); }
+      db.close();
+      return JSON.stringify(out, (k, v) => v instanceof Uint8Array ? [...v].join() :
+        // fields in any order
+        v && typeof v === 'object' && !Array.isArray(v)
+          ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
+    };
+    const give = async (bytes, name) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], name));
+      $('backup-import').files = dt.files;
+      $('backup-import').dispatchEvent(new Event('change'));
+      await sleep(900);
+    };
+    const zip = () => Uint8Array.from(atob(sessionStorage.zip), c => c.charCodeAt(0));`;
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  // Every setting away from its default, and cheats of every kind.
+  const chosen = { filter: 'smooth', handheldFilter: 'lcd', integerScale: true, trimEdges: true,
+    lcdColors: { gb: true, gba: true },
+    audioFilter: 'warm', volume: 0.35, muted: true,
+    channelVolumes: { 'Pulse 1': 40 }, slot: 3,
+    mappings: { keyboard: { gb: { A: ['KeyQ'] }, snes: { X: ['KeyU'] } } },
+    hotkeys: { pause: { keys: ['KeyP'], pad: [8, 5] } }, panelOpen: false, overclock: 150,
+    gbModel: 2, nesRegion: 2,
+      snesPort2: 'scope', scopeTurbo: true, tiltMouse: true, rumble: false, light: 200,
+      tvCable: 'composite',
+      ghosting: true, runAhead: 2, nesEdges: true,
+      ownLook: { tv: { filter: 'crt', cable: 'off' },
+        handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
+      n64Paks: { 'n64:made-up': 'rumble' },
+      n64GbGames: { 'n64:made-up': { name: 'made up.gb', folder: 'f1', path: 'made up.gb' } } };
+  await inPage(send, `${helpers}
+    $('mute').click();                         // any change stores every setting
+    const have = Object.keys(JSON.parse(localStorage.getItem('multi-emu-settings'))),
+      chosen = ${JSON.stringify(chosen)};
+    const missed = have.filter(k => !(k in chosen));
+    if (have.length < 20 || missed.length)
+      throw new Error(have.length + ' settings; this test leaves out: ' + missed);
+    for (const [id, k] of [['filter', 'filter'], ['handheld-filter', 'handheldFilter'],
+      ['audio-filter', 'audioFilter']])
+      chosen[k] = [...$(id).options].at(-1).value;
+    const db = await new Promise(r => {
+      const q = indexedDB.open('multi-emu');
+      q.onsuccess = () => r(q.result);
+    });
+    const t = db.transaction(['cheats', 'bios'], 'readwrite'), s = t.objectStore('cheats');
+    const c = (name, code, type, on) => ({ name, code, type, on });
+    s.put([c('Lives "99"', '010238CD', 'auto', true),
+      c('Two lines', '00CD38\\n01FF56D3', 'auto', false)],
+      'gb:' + '1'.repeat(64));
+    s.put([c('GS', '12345678 9ABCDEF0', 'gs', true), c('AR', '12345678 9ABCDEF0', 'ar3', false),
+      c('CB', '32001234 0063', 'cb', true)], 'gba:' + '2'.repeat(64));
+    s.put([c('Genie', 'SXIOPO', 'auto', true)], 'nes:' + '3'.repeat(64));
+    s.put([c('PAR', '7E0DBE63', 'auto', false)], 'snes:' + '4'.repeat(64));
+    s.put([c('N64', '8133B176 0C00', 'auto', true)], 'n64:' + '5'.repeat(64));
+    const bios = new Uint8Array(16384); bios[3] = 0xEA;
+    t.objectStore('bios').put({ bytes: bios, name: 'made up.bin', added: 1 }, 'gba');
+    await new Promise(r => { t.oncomplete = r; }); db.close();
+    localStorage.setItem('multi-emu-settings', JSON.stringify(chosen));
+    sessionStorage.settings = JSON.stringify(chosen);
+    return true;`);
+  await send('Page.reload'); await wait(2000);
+  // Start changes the Test system's save, which is written within 2 seconds.
+  await inPage(send, `
+    window.confirm = () => true; $('test-system').click(); await sleep(800);
+    key(window, 'Enter'); await sleep(200); key(window, 'Enter', 'keyup'); await sleep(2600);
+    $('state-save').click(); await sleep(400);
+    return true;`);
+  await check('Export everything makes a ZIP of it all', `${helpers}
+    let blob, name; const make = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
+    URL.createObjectURL = b => { blob = b; return make.call(URL, b); };
+    HTMLAnchorElement.prototype.click = function () { name = this.download; };
+    $('backup-export').click(); for (let i = 0; i < 40 && !name; i++) await sleep(100);
+    URL.createObjectURL = make; HTMLAnchorElement.prototype.click = click;
+    $('close-game').click(); await sleep(500);
+    let s = '';
+    for (const b of new Uint8Array(await blob.arrayBuffer())) s += String.fromCharCode(b);
+    sessionStorage.zip = btoa(s); sessionStorage.before = await dump();
+    const n = JSON.parse(sessionStorage.before);
+    const good = /^multi-emu-backup-\\d{4}-\\d\\d-\\d\\d\\.zip$/.test(name) && n.saves.length &&
+      n.states.length &&
+      n.cheats.length >= 5 && n.bios.length;
+    if (!good) throw new Error(JSON.stringify({ name, status: $('status').textContent,
+      n: Object.values(n).map(v => v.length) }));
+    return true;`);
+  await inPage(send, `window.confirm = () => true; $('factory-reset').click(); return true;`);
+  await wait(2000);
+  await check('a canceled or damaged import changes nothing', `${helpers}
+    const clean = await dump(); let text = '';
+    window.confirm = t => { text = t; return false; };
+    await give(zip(), 'b.zip');
+    const canceled = $('status').textContent.includes('canceled') && text.includes('save state');
+    const bad = zip(); bad.fill(0, 200, 400); text = '';
+    await give(bad, 'b.zip');
+    return canceled && $('status').className === 'error' && !text && await dump() === clean &&
+      clean !== sessionStorage.before;`);
+  await inPage(send, `${helpers} window.confirm = () => true; give(zip(), 'b.zip'); return true;`);
+  await wait(3000);
+  await check('an import after a reset brings everything back', `${helpers}
+    const same = await dump() === sessionStorage.before, said = $('status').textContent;
+    const want = JSON.parse(sessionStorage.settings),
+      got = JSON.parse(localStorage.getItem('multi-emu-settings'));
+    const lost = Object.keys(want).filter(k => JSON.stringify(want[k]) !== JSON.stringify(got[k]));
+    if (lost.length)
+      throw new Error('settings that changed: ' + lost.map(k => k + ' ' + JSON.stringify(got[k])));
+    const shown = [$('filter').value, $('handheld-filter').value,
+      $('audio-filter').value, $('overclock').value,
+      $('gb-model').value,
+      $('nes-region').value, $('mute').checked, $('integer-scale').checked, $('trim-edges').checked,
+      $('scope-turbo').checked, $('run-ahead').value, $('tv-cable').value, $('ghosting').checked,
+      $('nes-edges').checked, $('slot').value, $('panel').hidden];
+    if (JSON.stringify(shown) !== JSON.stringify([want.filter, want.handheldFilter,
+      want.audioFilter, '150', '2', '2', true, true, true,
+      true, '2', 'composite', true, true, '3', true])) throw new Error(JSON.stringify(shown));
+    $('test-system').click(); await sleep(900);
+    const slot = !$('slot').options[2].text.includes('empty'),
+      save = $('status').textContent.includes('Game save restored');
+    if (!(same && slot && save && $('volume').value === '35' && said.startsWith('Backup imported')))
+      throw new Error(JSON.stringify({ same, slot, save, volume: $('volume').value, said }));
+    return true;`);
+  await check('importing over existing data says what it replaces', `${helpers}
+    let text = ''; window.confirm = t => { text = t; return false; };
+    await give(zip(), 'b.zip');
+    if (!(text.includes('replaces what is here now') && text.includes('closing')))
+      throw new Error(text);
+    return true;`);
+  return results;
+}
+
+// A cartridge clock keeps time while its game is closed or paused, and after
+// an older save state is loaded.
+async function clockChecks(send) {
+  const rom = Buffer.from(samples().find(s => s.name === 'gb-mbc3-clock').rom).toString('base64');
+  const results = [];
+  const check = async (label, body) => {
+    try { results.push([label, await inPage(send, `
+      const give = async (input, bytes, name, lastModified) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], name, { lastModified }));
+        $(input).files = dt.files; $(input).dispatchEvent(new Event('change')); await sleep(900); };
+      const play = () => give('file', Uint8Array.from(atob('${rom}'), c => c.charCodeAt(0)),
+        'clock.gb');
+      const record = async change => {
+        const db = await new Promise(r => {
+          const q = indexedDB.open('multi-emu');
+          q.onsuccess = () => r(q.result);
+        });
+        const t = db.transaction('saves', 'readwrite'), s = t.objectStore('saves'); let out;
+        const k = s.getAllKeys();
+        k.onsuccess = () => {
+          const key = k.result.find(x => x.startsWith('gb:'));
+          const g = s.get(key);
+          g.onsuccess = () => { out = g.result; if (change) { change(out); s.put(out, key); } };
+        };
+        await new Promise(r => { t.oncomplete = r; });
+        db.close();
+        return out;
+      };
+      const DAY = 86400, seconds = b => {
+        const r = b.subarray(b.length - 48);
+        return ((r[12] | (r[16] & 1) << 8) * 24 + r[8]) * 3600 + r[4] * 60 + r[0];
+      };
+      const stored = async () => {
+        $('close-game').click();
+        await sleep(700);
+        return seconds((await record()).bytes);
+      };
+      const near = (got, want) => {
+        if (Math.abs(got - want) > 15)
+          throw new Error('clock at ' + got + ', expected about ' + want);
+        return true;
+      };
+      const realNow = Date.now;
+      ${body}`) === true]); } catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  await inPage(send,
+      `window.confirm = () => true; $('mute').checked || $('mute').click(); return true;`);
+  await check('a clock catches up with the time its game was closed', `
+    await play(); await sleep(1500); const first = await stored();
+    await record(r => { r.updated -= 3 * DAY * 1000; });
+    await play(); const said = $('status').textContent.includes('clock caught up');
+    return near(await stored(), first + 3 * DAY) && said;`);
+  await check('a clock catches up after a pause', `
+    const first = seconds((await record()).bytes);
+    await play(); $('pause').click(); await sleep(300);
+    Date.now = () => realNow() + 2 * DAY * 1000; $('pause').click(); await sleep(400);
+    Date.now = realNow; return near(await stored(), first + 2 * DAY);`);
+  await check('a save state brings its clock up to now, and so does undoing the load', `
+    await record(r => { r.updated = Date.now(); });
+    const first = seconds((await record()).bytes);
+    await play(); $('state-save').click(); await sleep(400);
+    Date.now = () => realNow() + 5 * DAY * 1000;
+    await sleep(300);
+    $('state-load').click();
+    await sleep(400);
+    $('state-undo').click(); await sleep(300);
+    Date.now = realNow; return near(await stored(), first + 5 * DAY);`);
+  await check('an exported save says when it was made, and goes on from there', `
+    let blob; const make = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
+    await record(r => { r.updated = Date.now(); }); await play();
+    URL.createObjectURL = b => { blob = b; return make.call(URL, b); };
+    HTMLAnchorElement.prototype.click = () => {};
+    $('save-export').click(); URL.createObjectURL = make; HTMLAnchorElement.prototype.click = click;
+    const file = new Uint8Array(await blob.arrayBuffer()), v = new DataView(file.buffer),
+      at = file.length - 8, first = seconds(file);
+    if (Math.abs(v.getUint32(at, true) - Date.now() / 1000) > 5)
+      throw new Error('time in the file: ' + v.getUint32(at, true));
+    v.setUint32(at, v.getUint32(at, true) - 7 * DAY, true);
+    await give('save-import', file, 'a.sav', Date.now());
+    const byItself = near(await stored(), first + 7 * DAY);
+    v.setUint32(at, 0, true);
+    await play();
+    await give('save-import', file, 'a.sav', Date.now() - 4 * DAY * 1000);
+    return byItself && near(await stored(), first + 4 * DAY);`);
+  return results;
+}
+
+// Cartridge extras: the panel shows what the cartridge has; the controller's
+// right stick tilts it and its motor shakes the controller. The controller
+// is a pretend one.
+async function extrasChecks(send) {
+  // A Game Boy cartridge with this type in its header, as a page can read it.
+  const kind = type => {
+    const r = samples().find(s => s.name === 'gb-mbc3-clock').rom.slice();
+    r[0x147] = type;
+    r[0x14D] = r.subarray(0x134, 0x14D).reduce((x, b) => (x - b - 1) & 255, 0);
+    return Buffer.from(r).toString('base64');
+  };
+  const results = [];
+  const check = async (label, type, body) => {
+    try { results.push([label, await inPage(send, `
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob('${kind(type)}'), c => c.charCodeAt(0))],
+        'extras.gb'));
+      $('file').files = dt.files; $('file').dispatchEvent(new Event('change')); await sleep(900);
+      const shown = ['tilt', 'rumble', 'light',
+        'camera'].filter(n => !$('extras').hidden && !$('extras-' + n).hidden).join();
+      ${body}`) === true]); } catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  await inPage(send,
+      `window.confirm = () => true; $('mute').checked || $('mute').click(); return true;`);
+  await check('a plain cartridge shows no extras', 0x10, `return $('extras').hidden && shown === ` +
+    `'';`);
+  await check('a tilt cartridge shows its controls', 0x22, `return shown === 'tilt';`);
+  await check('a rumble cartridge shows its switch', 0x1C, `return shown === 'rumble';`);
+  await check('a camera sees a picture, and lets go of it', 0xFC, `
+    const c = document.createElement('canvas');
+    c.width = 40;
+    c.height = 30;
+    c.getContext('2d').fillRect(0, 0, 20, 30);
+    const f = new DataTransfer();
+    f.items.add(new File([await new Promise(r => c.toBlob(r))], 'p.png', { type: 'image/png' }));
+    $('camera-file').files = f.files;
+    $('camera-file').dispatchEvent(new Event('change'));
+    await sleep(400);
+    const saw = $('camera-note').textContent.includes('your picture') && !$('camera-stop').hidden;
+    $('camera-stop').click();
+    return shown === 'camera' && saw && $('camera-stop').hidden;`);
+  return results;
+}
+
+// A game opened without a click or key press, as with a dropped file and a
+// controller: the browser allows no sound, so the player has to say so. This
+// browser needs the usual rule about sound, which the main one is started
+// without.
+async function soundChecks(url) {
+  const browser = await launch('--autoplay-policy=document-user-activation-required');
+  try {
+    await browser.send('Page.enable');
+    await browser.send('Page.addScriptToEvaluateOnNewDocument',
+      { source: `navigator.getGamepads = () => [];
+      const connect = AudioNode.prototype.connect;
+      AudioNode.prototype.connect = function (to, ...rest) {
+        if (to instanceof AudioDestinationNode) {
+          window.heard = this.context.createAnalyser();
+          heard.fftSize = 32768;
+          connect.call(this, heard);
+        }
+        return connect.call(this, to, ...rest);
+      };` });
+    await browser.send('Page.navigate', { url });
+    await new Promise(r => setTimeout(r, 1500));
+    const told = await inPage(browser.send, `$('test-system').click(); await sleep(2500);
+      return !$('sound-badge').hidden && $('sound-badge').textContent.includes('Click');`);
+    for (const type of ['mousePressed', 'mouseReleased'])
+      await browser.send('Input.dispatchMouseEvent',
+        { type, x: 5, y: 5, button: 'left', clickCount: 1 });
+    const plays = await inPage(browser.send, `await sleep(2500);
+      const a = new Float32Array(32768); heard.getFloatTimeDomainData(a);
+      return $('sound-badge').hidden && heard.context.state === 'running' &&
+        a.every(Number.isFinite);`);
+    return [['a game opened without a click says how to turn on the sound', told === true],
+      ['a click then turns it on', plays === true]];
+  } finally { await browser.close(); }
+}
+
+// ---- run them all, on each build of the player ----
+
+// Opens the player in a browser of its own, with nothing stored, runs a
+// section's checks there and closes it.
+async function inBrowser(url, section) {
+  const browser = await launch();
+  try {
+    await browser.send('Page.enable');
+    // The tests must not play sound (--mute-audio) or take a connected gamepad.
+    await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: NO_PADS });
+    await browser.send('Page.navigate', { url });
+    await new Promise(r => setTimeout(r, 1500));
+    return await section(browser.send);
+  } finally { await browser.close(); }
+}
+
+// The checks listed at the top, one after another in one page.
+async function pageChecks(send) {
+  const results = [];
+  for (const [label, body] of checks) {
+    try {
+      results.push([label, await inPage(send, body) === true]);
+    } catch (err) { results.push([`${label}: ${err.message.split('\n')[0]}`, false]); }
+  }
+  return results;
+}
+
+// The sections don't need each other, so they run side by side. A section that
+// breaks off counts as one failure; the others still finish.
+const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockChecks, extrasChecks];
+async function checkBuild(target) {
+  const dir = target === 'dist' ? join(root, 'dist') : join(root, 'player');
+  const page = target === 'dist' ? 'MULTI_EMU.html' : 'index.html';
+  if (!existsSync(join(dir, page)))
+    return { text: `SKIP ${target}: ${page} not built (run ./build.sh)`, failed: 0 };
+  const server = await serve(dir), url = `http://127.0.0.1:${server.address().port}/${page}`;
+  const done = await Promise.allSettled([...SECTIONS.map(s => inBrowser(url, s)),
+    soundChecks(url)]);
+  server.close();
+  const results = done.flatMap((d, i) => d.status === 'fulfilled' ? d.value
+    : [[`${SECTIONS[i]?.name ?? 'soundChecks'} broke off: ${d.reason?.stack ?? d.reason}`, false]]);
+  return { text: [`== ${target}/${page}`,
+    ...results.map(([label, ok]) => `${ok ? 'pass' : 'FAIL'}  ${label}`)].join('\n'),
+    failed: results.filter(([, ok]) => !ok).length };
+}
+
+let failed = 0;
+for (const build of await Promise.all(targets.map(checkBuild))) {
+  console.log(build.text);
+  failed += build.failed;
+}
+console.log(failed ? `${failed} player check(s) failed` : 'All player checks passed');
+process.exit(failed ? 1 : 0);

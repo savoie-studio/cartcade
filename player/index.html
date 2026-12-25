@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MULTI_EMU</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="js/app.js"></script>
+<!-- file-notice: browsers won't run this version's modules from a file:// page,
+     so say what to do instead. build_single_player.mjs removes this block. -->
+<script>
+if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
+  document.getElementById('placeholder').innerHTML =
+    '<p><strong>This copy of the player can’t run when opened as a file.</strong></p>' +
+    '<p>Open <strong>dist/MULTI_EMU.html</strong> instead (it works straight from disk), ' +
+    'or serve this folder: <code>python3 -m http.server 8642 --bind 127.0.0.1 ' +
+    '--directory player</code> ' +
+    'then visit http://localhost:8642.</p>';
+  document.getElementById('file').disabled = true;
+  document.querySelector('label.button.primary').classList.add('disabled');
+});
+</script>
+<!-- /file-notice -->
+</head>
+<body>
+<!-- The buttons along the top. js/app.js does the work for every id here. -->
+<header>
+  <h1>MULTI_EMU</h1>
+  <div class="toolbar">
+    <label class="button primary">Open game…<input id="file" type="file" hidden></label>
+    <button id="library-toggle" aria-pressed="false"
+      title="Show the games in your library folders">Library</button>
+    <button id="test-system" title="Load the built-in test system">Test system</button>
+    <span class="sep"></span>
+    <button id="pause" disabled>Pause</button>
+    <button id="fast" disabled aria-pressed="false">Fast forward</button>
+    <button id="reset" disabled title="The console's reset button">Reset</button>
+    <button id="power" disabled title="Turn the console off and on">Power cycle</button>
+    <button id="close-game" disabled title="Store the game's save and close it">Close game</button>
+    <span class="sep"></span>
+    <button id="panel-toggle" aria-controls="panel" aria-expanded="true"
+      title="Show or hide the settings panel">Settings</button>
+  </div>
+</header>
+
+<main>
+  <!-- The picture, and what can lie over it: the start text, badges, messages and the library. -->
+  <section id="stage">
+    <canvas id="screen" role="img" aria-label="Game screen: no game loaded"></canvas>
+    <div id="placeholder">
+      <p><strong>Open a game</strong> or drop one here.</p>
+      <p id="supported"></p>
+      <p class="hint">No games are included. Files stay on this computer.</p>
+    </div>
+    <div id="paused-badge" hidden>Paused</div>
+    <div id="sound-badge" role="status" hidden>Click the page or press a key to turn on the
+      sound</div>
+    <div id="speed-badge" role="status" hidden></div>
+    <div id="toast" aria-hidden="true" hidden></div>
+    <div id="library" hidden>
+      <div class="lib-bar">
+        <button id="lib-add" hidden>Add folder…</button>
+        <label class="button" id="lib-add-label" hidden>Add folder…<input id="lib-add-input"
+          type="file" webkitdirectory multiple hidden></label>
+        <span class="hint lib-drop">or drag a folder here</span>
+        <input id="lib-search" type="search" placeholder="Search" aria-label="Search the library">
+        <button id="lib-close" title="Back to the game">Close</button>
+      </div>
+      <p id="lib-pick" hidden></p>
+      <div id="lib-folders"></div>
+      <div id="lib-kinds" role="group" aria-label="Show games for"></div>
+      <p id="lib-note" class="hint"></p>
+      <ul id="lib-list" aria-label="Games"></ul>
+    </div>
+  </section>
+
+  <!-- The settings panel: messages first, then a part for each subject. -->
+  <aside id="panel">
+    <p id="status" role="status"></p>
+    <div id="save-warning" role="alert" hidden>
+      <p>A game's save could not be stored in this browser. Export it so you don't lose it.</p>
+      <button id="save-warning-export">Export save</button>
+    </div>
+    <p id="game-title" class="game-title"></p>
+
+    <details open>
+      <summary>Save states</summary>
+      <div class="row">
+        <label for="slot">Slot</label>
+        <select id="slot"></select>
+      </div>
+      <img id="slot-thumb" alt="" hidden>
+      <div class="row buttons">
+        <button id="state-save" disabled>Save state</button>
+        <button id="state-load" disabled>Load state</button>
+        <button id="state-undo" disabled>Undo load</button>
+      </div>
+      <div class="row buttons">
+        <button id="state-export" disabled>Export state</button>
+        <label class="button" id="state-import-label">Import state<input id="state-import"
+          type="file" hidden disabled></label>
+      </div>
+      <p id="state-hint" class="hint"></p>
+    </details>
+
+    <details>
+      <summary>Game save</summary>
+      <p id="save-info" class="hint">Load a game to see its save.</p>
+      <div class="row buttons">
+        <button id="save-export" disabled>Export save</button>
+        <label class="button" id="save-import-label">Import save<input id="save-import" type="file"
+          hidden disabled></label>
+      </div>
+      <p class="hint">Saves are kept in this browser automatically. Export them as a backup:
+        browsers can clear stored data.</p>
+    </details>
+
+    <details id="cheats">
+      <summary>Cheats</summary>
+      <p id="cheat-none" class="hint">Load a game to use cheats.</p>
+      <div id="cheat-box" hidden>
+        <ul id="cheat-list" aria-label="Cheats for this game"></ul>
+        <div class="row buttons">
+          <button id="cheats-export">Export cheats</button>
+          <label class="button">Import cheats<input id="cheats-import" type="file"
+            accept=".cht,.txt,text/plain" hidden></label>
+        </div>
+        <p class="hint">Export stores all of this game's cheats in one .cht file. Import replaces
+          the list with a file's cheats, after asking; RetroArch's .cht files work too.</p>
+        <p id="cheat-form-title" class="subhead">Add a cheat</p>
+        <div class="row">
+          <label for="cheat-name">Name</label>
+          <input id="cheat-name" type="text" autocomplete="off" placeholder="Infinite lives">
+        </div>
+        <div class="row" id="cheat-type-row">
+          <label for="cheat-type">Code type</label>
+          <select id="cheat-type"></select>
+        </div>
+        <textarea id="cheat-code" rows="3" spellcheck="false" autocapitalize="characters"
+          aria-label="Codes, one on each line" placeholder="Codes, one on each line"></textarea>
+        <p id="cheat-examples" class="hint"></p>
+        <p id="cheat-error" class="cheat-problem" role="alert" hidden></p>
+        <div class="row buttons">
+          <button id="cheat-add">Add cheat</button>
+          <button id="cheat-cancel" hidden>Cancel</button>
+        </div>
+
+        <p class="subhead">Find a value</p>
+        <p class="hint">Finds where the game keeps a number, such as lives or money. Start a search,
+          play until the number changes, then narrow it down; repeat until few places are left.</p>
+        <div class="row">
+          <label for="search-size">Size</label>
+          <select id="search-size">
+            <option value="1">1 byte (up to 255)</option>
+            <option value="2">2 bytes (up to 65,535)</option>
+            <option value="4">4 bytes</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="search-test">Value</label>
+          <select id="search-test"></select>
+          <input id="search-number" type="text" autocomplete="off" aria-label="Number to search for"
+            placeholder="Number">
+        </div>
+        <div class="row buttons">
+          <button id="search-go">Search</button>
+          <button id="search-new" hidden>New search</button>
+        </div>
+        <p id="search-note" class="hint" role="status"></p>
+        <table id="search-results" hidden>
+          <thead><tr><th>Address</th><th>Now</th><th>At last search</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+
+    <!-- Shown for cartridges with unusual hardware, and for the Nintendo 64's Paks. -->
+    <details id="extras" open hidden>
+      <summary>Cartridge extras</summary>
+      <div id="extras-tilt">
+        <p id="tilt-note" class="hint"></p>
+        <div class="row">
+          <label><input id="tilt-mouse" type="checkbox"> Tilt with the mouse over the
+            picture</label>
+        </div>
+      </div>
+      <div id="extras-pak">
+        <div id="pak-rows"></div>
+        <p class="hint">Some games save to a Controller Pak instead of the cartridge, others shake a
+          Rumble Pak, and a few (Pokémon Stadium, Mario Golf) read a Game Boy game through a
+          Transfer Pak. A controller holds one at a time, and you can swap them while playing. The
+          choices are kept for each game. Controllers 2 to 4 are listed while they are
+          connected.</p>
+      </div>
+      <div id="extras-rumble" class="row">
+        <label title="Shakes the controllers, where the browser allows it"><input id="rumble"
+          type="checkbox"> Rumble the controllers</label>
+      </div>
+      <div id="extras-light" class="row">
+        <label for="light">Sunlight</label>
+        <input id="light" type="range" min="0" max="255">
+      </div>
+      <div id="extras-camera">
+        <div class="row buttons">
+          <label class="button">Use a picture…<input id="camera-file" type="file" accept="image/*"
+            hidden></label>
+          <button id="camera-webcam">Use the webcam</button>
+          <button id="camera-stop" hidden>Stop</button>
+        </div>
+        <p id="camera-note" class="hint"></p>
+      </div>
+    </details>
+
+    <details>
+      <summary>Video</summary>
+      <p class="hint">A preset sets the other choices of its group. Change one of them and it becomes
+        your own mix, which is kept while you try the presets.</p>
+      <p class="subhead">TV consoles</p>
+      <div class="row">
+        <label for="tv-preset">Preset</label>
+        <select id="tv-preset"></select>
+      </div>
+      <div class="row">
+        <label for="filter">Filter</label>
+        <select id="filter"></select>
+      </div>
+      <div class="row">
+        <label for="tv-cable">TV cable</label>
+        <select id="tv-cable"></select>
+      </div>
+      <p class="hint">NES, Super Nintendo, Nintendo 64 and Super Game Boy. The cable blends fine
+        patterns, which many games used for see-through effects and shading. It looks most like an
+        old television with CRT.</p>
+      <p class="subhead">Handhelds</p>
+      <div class="row">
+        <label for="handheld-preset">Preset</label>
+        <select id="handheld-preset"></select>
+      </div>
+      <div class="row">
+        <label for="handheld-filter">Filter</label>
+        <select id="handheld-filter"></select>
+      </div>
+      <div class="row">
+        <label
+          title="Show colors as the console's own screen did: paler and less saturated, as the games were drawn for">
+          <input id="lcd-colors" type="checkbox"> LCD colors</label>
+        <span id="lcd-note" class="hint"></span>
+      </div>
+      <div class="row">
+        <label title="Blends each picture with the one before, as the slow screens did">
+          <input id="ghosting" type="checkbox"> Screen ghosting</label>
+      </div>
+      <p class="hint">Game Boy, Game Boy Color and Game Boy Advance. Ghosting evens out things that
+        blink, which many games used for see-through effects.</p>
+      <p class="subhead">Every system</p>
+      <div class="row">
+        <label
+          title="Every line of the picture gets the same height, so scanlines come out even">
+          <input id="integer-scale" type="checkbox"> Whole-number scaling</label>
+        <label
+          title="With whole-number scaling: goes one size up when that cuts only a few lines at the edges, which televisions hid too">
+          <input id="trim-edges" type="checkbox"> Trim edges to fill</label>
+      </div>
+      <p id="video-note" class="hint"></p>
+    </details>
+
+    <details>
+      <summary>Audio</summary>
+      <div class="row">
+        <label for="audio-filter">Filter</label>
+        <select id="audio-filter"></select>
+      </div>
+      <div class="row">
+        <label for="volume">Volume</label>
+        <input id="volume" type="range" min="0" max="100">
+        <label><input id="mute" type="checkbox"> Mute</label>
+      </div>
+      <div id="channels"></div>
+      <p id="audio-note" class="hint">Sound starts after your first click or key press.</p>
+    </details>
+
+    <details>
+      <summary>Speed</summary>
+      <div class="row">
+        <label for="overclock">CPU overclock</label>
+        <select id="overclock">
+          <option value="100">Off (as the console)</option>
+          <option value="150">150%</option>
+          <option value="200">200%</option>
+        </select>
+      </div>
+      <p class="hint">Gives the console's processor extra time each frame, so scenes where the
+        original slowed down (many enemies on screen) run at full speed. Sound and game speed stay
+        the same. Some games that time themselves by the processor can misbehave; turn it off if one
+        does. Applies to every system at once.</p>
+      <div class="row">
+        <label for="run-ahead">Quicker controls</label>
+        <select id="run-ahead">
+          <option value="0">Off (as the console)</option>
+          <option value="1">1 picture sooner</option>
+          <option value="2">2 pictures sooner</option>
+        </select>
+      </div>
+      <p class="hint">Most games take two or three pictures to show what a button does. This runs
+        the game ahead and shows that picture now, which feels quicker. The game itself plays the
+        same. If moves seem to jump or skip their first step, use 1. It takes the computer two to
+        three times the work, and rests while a Game Boy game is in a Transfer Pak. Nintendo 64
+        games are heavy: start with 1 there, and turn it off if the picture stutters.</p>
+    </details>
+
+    <details>
+      <summary>NES</summary>
+      <div class="row">
+        <label for="nes-region">Run games on</label>
+        <select id="nes-region"></select>
+      </div>
+      <p class="hint">European consoles ran at 50 pictures a second, others at 60, and games were
+        made for one or the other. Automatic goes by the game's file, or by a name such as "Game
+        (Europe)" for older files that don't say. If a game runs too fast or too slow, or its
+        picture is garbled, try the other console.</p>
+      <div class="row">
+        <label><input id="nes-edges" type="checkbox"> Hide the picture's edges</label>
+      </div>
+      <p class="hint">Televisions hid the edges, and some games leave wrong colors or a black strip
+        at the sides (Kirby's Adventure, Super Mario Bros. 3). Others write there (the first letter
+        of Castlevania's score), so leave this off for those.</p>
+    </details>
+
+    <details>
+      <summary>Game Boy</summary>
+      <div class="row">
+        <label for="gb-model">Run games on</label>
+        <select id="gb-model"></select>
+      </div>
+      <p class="hint">Automatic runs each game on the console it was made for. On a Color or
+        Advance, original Game Boy games are shown in a few colors, and some Color games add extras
+        on an Advance. On an original Game Boy, Color games run in gray, or say they need a Color.
+        The Super Game Boy, the Super Nintendo's Game Boy adapter, gives games made for it their own
+        colors and a border, and some of them a second player. In-game saves work on all of them; a
+        save state loads only on the console it was made on.</p>
+    </details>
+
+    <details id="bios">
+      <summary>BIOS</summary>
+      <div class="row buttons">
+        <label class="button" id="bios-folder-label">Add a BIOS folder…<input type="file"
+          id="bios-folder" webkitdirectory multiple hidden></label>
+        <span class="hint lib-drop">or drag a folder here</span>
+      </div>
+      <p class="hint">Picks out the files each system can use from a folder of BIOS, boot and chip
+        files (subfolders included). A system that already has a BIOS keeps it.</p>
+      <div id="bios-list"></div>
+      <p id="bios-none" class="hint" hidden>No built system takes a BIOS file yet.</p>
+      <p class="hint">Some consoles run a startup program, the BIOS, which can't be included.
+        Systems with a built-in replacement work without one; to use your own console's copy, choose
+        the file here. It stays in this browser and applies from the next game you load.</p>
+    </details>
+
+    <details>
+      <summary>Controls</summary>
+      <div class="row">
+        <label for="map-system">System</label>
+        <select id="map-system"></select>
+      </div>
+      <p id="mapping-none" class="hint" hidden>This system isn't built yet, so it has no buttons to
+        map.</p>
+      <div id="device1-box">
+        <div class="row">
+          <label id="device-label" for="device">Device</label>
+          <select id="device"></select>
+        </div>
+        <p id="device-note" class="hint" hidden>The browser doesn't know this controller's button
+          layout, so its default buttons are guesses. Use Map all buttons to set them.</p>
+        <table id="mapping" class="mapping"></table>
+        <div class="row buttons">
+          <button id="mapping-all" title="Press each button in turn">Map all buttons</button>
+          <button id="mapping-reset">Restore defaults</button>
+        </div>
+      </div>
+      <div id="device2-box" hidden>
+        <div class="row">
+          <label for="device2">Device 2</label>
+          <select id="device2"></select>
+        </div>
+        <p id="pad2-note" class="hint" hidden>Connect a second controller and press one of its
+          buttons; it plays as player 2.</p>
+        <p id="device2-note" class="hint" hidden>The browser doesn't know this controller's button
+          layout, so its default buttons are guesses. Use Map all buttons to set them.</p>
+        <table id="mapping2" class="mapping" hidden></table>
+        <div id="mapping2-buttons" class="row buttons" hidden>
+          <button id="mapping2-all" title="Press each button in turn">Map all buttons</button>
+          <button id="mapping2-reset">Restore defaults</button>
+        </div>
+        <div id="scope-row" class="row" hidden>
+          <label title="The Super Scope's Turbo switch: Fire repeats while held">
+            <input id="scope-turbo" type="checkbox"> Turbo</label>
+        </div>
+        <p id="scope-note" class="hint" hidden>Aim with the mouse over the picture. Left button:
+          Fire. Right button: Cursor. Middle button, or Shift with the left button: Pause. For
+          light-gun games such as Metal Combat and Super Scope 6; the game's own aim test lines the
+          sight up.</p>
+      </div>
+      <div class="row buttons">
+        <button id="capture-stop" hidden>Stop</button>
+      </div>
+      <p id="capture-note" class="hint" hidden></p>
+      <p class="subhead">Shortcuts</p>
+      <table id="hotkey-table"></table>
+      <div class="row buttons">
+        <button id="hotkeys-reset">Restore default shortcuts</button>
+      </div>
+      <p class="hint">Shortcuts work while a game is loaded. Each can be one key or button, or
+        several held together (such as Select + R). A shortcut key never reaches the game; a
+        controller shortcut's buttons don't reach the game while all of them are held, so a
+        combination of game buttons may press the first one briefly.</p>
+      <p class="hint">Wired and Bluetooth controllers both work: pair Bluetooth controllers with the
+        computer first. Browsers only show a controller after you press one of its buttons. The
+        keyboard and the first controller are player 1; the second controller is player 2.</p>
+    </details>
+
+    <details id="backup">
+      <summary>Backup</summary>
+      <div class="row buttons">
+        <button id="backup-export">Export everything</button>
+        <label class="button">Import backup…<input id="backup-import" type="file"
+          accept=".zip,application/zip" hidden></label>
+      </div>
+      <p class="hint">Export puts the game saves, save states and cheats of every game, your
+        settings, controls and shortcuts, and your BIOS files in one ZIP file. The saves, states and
+        cheats in it can also be imported one by one. Games and library folders aren't in it.
+        Because it holds your BIOS files, keep it to yourself.</p>
+      <p class="hint">Import puts a backup's contents back, after asking. What it holds replaces
+        what is here for the same game; other games keep theirs. The player then restarts. Close its
+        other tabs first.</p>
+    </details>
+
+    <details>
+      <summary>Reset everything</summary>
+      <p class="hint">Deletes everything this player keeps in this browser: game saves, save states,
+        cheats, BIOS files, controller mappings, shortcuts and video and audio settings. It can't be
+        undone, so use Export everything (under Backup) first if you may want any of it back.</p>
+      <div class="row buttons">
+        <button id="factory-reset" class="danger">Reset everything…</button>
+      </div>
+    </details>
+    <p class="hint">MULTI_EMU 1.0</p>
+  </aside>
+</main>
+</body>
+</html>

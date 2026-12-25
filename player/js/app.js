@@ -1,0 +1,2694 @@
+// app.js — the shared player: loads a game into its system's core, runs
+// it, and provides saves, save states, controls, and video/audio filters
+// the same way for every system.
+import { Core, BIOS, tagState, stateForGame, untagState } from './core.js';
+import { SYSTEMS, systemById, GB_MODELS, NES_REGIONS, nesRegion } from './systems.js';
+import { CORE_INFO } from './cores.js';
+import { readGameFile, hashBytes } from './rom.js';
+import { saves, states, biosFiles, library, cheats, loadSettings, saveSettings, download, eraseAll,
+  everything } from './storage.js';
+import { writeBackup, readBackup } from './backup.js';
+import { Input, BUTTONS, buttonLabel, STICK_BITS, KEYBOARD, padKey, describeBinding,
+  describePadButton } from './input.js';
+import { Video, FILTERS, CABLES, PRESETS, thumbnail } from './video.js';
+import { Audio, AUDIO_FILTERS } from './audio.js';
+import { readTilt, Rumble, CameraFeed } from './extras.js';
+import { KINDS, scan, listHandle, listPicked, listEntry, fileFromHandle,
+  splitName } from './library.js';
+import { parseCodes, writeCht, readCht, exampleCodes, GBA_FORMATS,
+    CheatEngine, MemorySearch, SEARCH_TESTS, addressText, holdCode } from './cheats.js';
+
+const SLOTS = 4;
+const SAVE_INTERVAL_MS = 2000;
+// The settings a new user starts with; what the user changed is read over them
+// (storage.js). filter is for the consoles played on a television, and
+// handheldFilter is empty until splitOldLook fills it. ownLook holds the
+// user's own mixes of picture settings (tv, handheld) while presets are on.
+// mappings is laid out as input.js says and hotkeys as Shortcuts below;
+// lcdColors is kept for each system, channelVolumes for each sound channel,
+// and the n64 ones for each game.
+const DEFAULTS = {
+  filter: 'sharp', handheldFilter: '', integerScale: false, trimEdges: false,
+  lcdColors: {}, tvCable: 'off', ghosting: false, ownLook: {},
+  audioFilter: 'off', volume: 0.8, muted: false, channelVolumes: {},
+  slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
+  gbModel: 0, nesRegion: 0, snesPort2: 'pad', scopeTurbo: false,
+  tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
+  nesEdges: false,
+};
+const FAST_SPEED = 3;   // fast forward runs at three times normal speed
+
+const $ = id => document.getElementById(id);
+const settings = loadSettings(DEFAULTS);
+const persist = () => saveSettings(settings);
+
+const video = new Video($('screen'));
+const audio = new Audio();
+const input = new Input(settings, () => { persist(); renderControls(); applyPaks(); });
+
+// The running game. null when nothing is loaded.
+let session = null;
+let paused = false;
+// Paused because the tab was hidden, so it goes on when the tab returns.
+let autoPaused = false;
+// Time (ms) not yet run as frames, and when loop() last ran.
+let acc = 0;
+let last = 0;
+// Display refresh, measured: when the game's frame rate matches it (or a
+// whole fraction of it) closely enough for the sound to absorb the
+// difference, one frame runs every N refreshes, so motion is even.
+const refresh = { gaps: [], ms: 0, locked: false };
+let vsyncs = 0;
+let loading = false;           // a game or a backup is being opened
+let fast = false;
+// Speed over the last second, for the badge: frames run / frames due.
+const meter = { frames: 0, time: 0, pct: 100 };
+
+// ------------------------------------------------------------- status
+let statusTimer = 0, toastTimer = 0;
+// Shows a message: kind is 'info', 'ok' or 'error'. An error stays in the
+// panel.
+function status(message, kind = 'info') {
+  const el = $('status');
+  el.textContent = message;
+  el.className = kind;
+  clearTimeout(statusTimer);
+  if (kind !== 'error') statusTimer = setTimeout(() => { el.textContent = ''; }, 5000);
+  // With the settings panel hidden, the message shows
+  // over the game for a while.
+  const toast = $('toast');
+  clearTimeout(toastTimer);
+  toast.textContent = message;
+  toast.className = kind;
+  toast.hidden = !message || !$('panel').hidden;
+  toastTimer = setTimeout(() => { toast.hidden = true; }, kind === 'error' ? 8000 : 4000);
+}
+
+function fail(err) {
+  console.error(err);
+  status(err?.message || String(err), 'error');
+}
+
+// ------------------------------------------------------------ loading
+// Opens a file the user picked, dropped, or chose in the library.
+async function openFile(file) {
+  if (loading) return;
+  loading = true;
+  try {
+    const game = await readGameFile(file);
+    if (!game.system.core) throw new Error(`${game.system.name} games aren't supported yet.`);
+    await startGame(game);
+  } catch (err) {
+    fail(err);
+  } finally {
+    loading = false;
+  }
+}
+
+// Starts a game: a new core with its BIOS, console and ROM, then the stored
+// save, then everything the settings and the panel have to add. The game before
+// it is closed only once this one has loaded.
+async function startGame({ name, bytes, system }) {
+  let core = await Core.create(system.core);
+  const bios = await loadBios(core, system);
+  core = bios.core;
+  const biosNote = bios.note;
+  core.setModel(settings.gbModel);
+  const setRegion = () => {
+    if (system.id === 'nes') core.setRegion(nesRegion(bytes, name, settings.nesRegion));
+  };
+  setRegion();
+  core.loadRom(bytes);
+  const hash = await hashBytes(bytes);
+  const gameKey = `${core.info.system_id}:${hash}`;
+
+  if (!await closeGame()) {
+    status(`Kept ${session.name} running: its save is not stored yet.`, 'error');
+    return;
+  }
+
+  let lastSave = null;
+  let saveNote = '', clockAt = Date.now(), saveUnread = false;
+  if (core.saveRamSize()) {
+    try {
+      const rec = await saves.get(gameKey);
+      if (rec?.bytes) {
+        const fit = fitSave(rec.bytes, core.saveRamSize());
+        core.setSaveRam(fit.bytes);
+        clockAt = rec.updated || clockAt;
+        saveNote = 'Game save restored. ' + fit.note;
+      }
+    } catch (err) {
+      const why = err.message.replace(/\.$/, '');
+      if (!confirm(`The save for ${name} could not be read:\n${why}.\n\n` +
+                   'OK plays without it. Nothing is written over it, so your progress is kept ' +
+                     'only if you export it. Cancel doesn\'t open the game.')) {
+        gameClosed();
+        status(`${name} was not opened. ${why}.`, 'error');
+        return;
+      }
+      saveUnread = true;
+      saveNote = 'Playing without its save: use Export save to keep your progress. ';
+    }
+    lastSave = core.saveRam();
+  }
+
+  session = { core, system, name, gameKey, hash, lastSave, undo: null, clockAt,
+    ports: core.info.ports, setRegion,
+    lcdFor: () => system.lcdColors?.(bytes, settings.gbModel) ?? null,
+    saveFailed: false, saveUnread, carts: [null, null, null, null] };
+  if (syncClock() >= 60) saveNote += 'Its clock caught up with the time since you last played. ';
+  chooseScreen();
+  showSaveWarning();
+  applyScreen();
+  applyCrop();
+  applyChannelVolumes();
+  core.setOverclock(settings.overclock);
+  applyPort2();
+  if (core.hasPaks()) {
+    paused = true;                      // not a frame before its Transfer Paks are filled
+    for (let port = 0; port < core.info.ports; port++) saveNote += await restoreCart(port);
+  }
+  applyPaks();
+  if (!$('library').hidden) { lib.pausedGame = false; showLibrary(false); }
+  input.systemId = core.info.system_id;
+  video.aspect = core.info.par_num / core.info.par_den;
+  paused = false;
+  fast = false;
+  resetMeter();
+  acc = 0;
+  last = 0;
+  audio.clear();
+  audio.resume();
+  const cheatNote = await loadCheats();
+  $('map-system').value = core.info.system_id;
+  status(`${core.info.system_name}: ${name} loaded. ${biosNote}${saveNote}${cheatNote}`, 'ok');
+  updateUi();
+  renderControls();
+  renderChannels();
+  refreshSlots();
+}
+
+// The files kept for a system: a list for systems with several chip files
+// (older single records count as a list of one).
+function biosList(rec) { return !rec ? [] : rec.files ?? [rec]; }
+
+// Offers the user's BIOS file for this system, if they set one, to a core
+// that takes a BIOS. A rejected file stops the load only when the BIOS is
+// required; otherwise a fresh core runs with its built-in replacement. For
+// a system with several chip files, each is offered in turn and a rejected
+// one is left out (the core stays as if it hadn't been offered).
+// Returns { core, note }.
+async function loadBios(core, system) {
+  const need = core.info.bios;
+  if (need === BIOS.NONE) return { core, note: '' };
+  let rec = null;
+  try { rec = await biosFiles.get(system.id); } catch { /* storage unavailable: as if none */ }
+  const files = biosList(rec);
+  if (!files.length) {
+    if (need === BIOS.REQUIRED)
+      throw new Error(`${system.name} games need a BIOS file. Add one in the BIOS panel.`);
+    return { core, note: '' };
+  }
+  if (system.biosMulti) {
+    const used = [], rejected = [];
+    for (const f of files) {
+      try { core.loadBios(f.bytes); used.push(f.name); } catch { rejected.push(f.name); }
+    }
+    const note = (used.length ? `Your ${system.biosNoun}s: ${used.join(', ')}. ` : '') +
+      (rejected.length ? `Not accepted: ${rejected.join(', ')}. ` : '');
+    return { core, note };
+  }
+  rec = files[0];
+  try {
+    core.loadBios(rec.bytes);
+    return { core, note: `Using your BIOS file ${rec.name}. ` };
+  } catch (err) {
+    if (need === BIOS.REQUIRED)
+      throw new Error(`Your ${system.name} BIOS file ${rec.name} was rejected: ${err.message}`);
+    return { core: await Core.create(system.core), note: `Your BIOS file ${rec.name} was ` +
+      `rejected, so the built-in one is used. ` };
+  }
+}
+
+// Closes the running game after storing its save. If the save can't be
+// stored, the user chooses: download it as a file and close, or keep the
+// game running. Returns false when the game was kept.
+async function closeGame() {
+  if (!session) return true;
+  if (!await flushSave(false)) {
+    if (!confirm(`The save for ${session.name} could not be stored in this browser.\n\n` +
+                 'OK downloads it as a file, then switches games. Cancel keeps this game ' +
+                 'running.')) return false;
+    if (session.saveFailed) exportSave();
+    for (const cart of session.carts) if (cart?.saveFailed) exportCartSave(cart);
+  }
+  session = null;
+  fast = false;
+  $('screen').classList.remove('aiming');
+  $('extras').hidden = true;
+  camera.stop();
+  stopRumble();
+  showSaveWarning();
+  applyScreen();
+  video.clear();
+  audio.clear();
+  renderCheats();
+  return true;
+}
+
+// ------------------------------------------------------------ main loop
+// Quicker controls (settings.runAhead): games take a few pictures to show
+// what a button does. After each real frame the core runs one or two more
+// with the same buttons, their picture is shown, and it goes back, so the
+// game itself goes on as ever. Not with a Game Boy game in a Transfer Pak:
+// its save isn't part of the machine's state and wouldn't go back. The idea
+// is RetroArch's "run-ahead"; the code is our own.
+function loop(t) {
+  requestAnimationFrame(loop);
+  input.active = !!session && !paused;
+  input.hotkeysOn = !!session;
+  input.pollShortcuts();
+  if (!session || paused) { last = 0; return; }
+  const { core } = session;
+  runCartClocks(session);
+  if (Math.abs(Date.now() - session.clockAt) > 2000) syncClock();
+  else session.clockAt = Date.now();
+  const dt = last ? Math.min(250, t - last) : 0;
+  last = t;
+  if (dt > 4 && dt < 50) {
+    refresh.gaps.push(dt);
+    if (refresh.gaps.length > 60) refresh.gaps.shift();
+    // The mean of the gaps near the median: one late refresh doesn't count,
+    // and timestamp jitter averages out.
+    const mid = [...refresh.gaps].sort((a, b) => a - b)[refresh.gaps.length >> 1];
+    const near = refresh.gaps.filter(g => Math.abs(g - mid) < mid * 0.25);
+    refresh.ms = near.reduce((a, b) => a + b, 0) / near.length;
+  }
+  // How many frames are due: by counting refreshes where the game's rate fits
+  // the display's, else by the clock.
+  const speed = fast ? FAST_SPEED : 1;
+  const frameMs = 1000 / (core.fps * speed);
+  const every = refresh.ms ? Math.round(frameMs / refresh.ms) : 0;
+  // Locks within 0.5% (what the sound can absorb); unlocks past 0.8%.
+  refresh.locked = !fast && refresh.gaps.length >= 30 && every >= 1 &&
+                   Math.abs(frameMs / (every * refresh.ms) - 1) < (refresh.locked ? 0.008 : 0.005);
+  const locked = refresh.locked;
+  let due;
+  if (locked) {
+    // Count refreshes, a late one as the several it stood for.
+    vsyncs += Math.max(1, Math.round(dt / refresh.ms));
+    due = Math.floor(vsyncs / every);
+    vsyncs -= due * every;
+    acc = 0;
+  } else {
+    vsyncs = 0;
+    acc += dt;
+    due = Math.floor(acc / frameMs);
+    acc -= due * frameMs;
+  }
+  let ran = 0;
+  while (ran < due && ran < 4 * speed) {
+    const masks = input.poll(core.info.system_id, core.info.ports);
+    masks.forEach((mask, port) => core.setInput(port, mask & core.info.buttons & ~STICK_BITS));
+    if (core.info.buttons & STICK_BITS)
+      masks.forEach((_, port) => {
+        const s = input.stick(core.info.system_id, port);
+        core.setStick(port, s.x, s.y);
+      });
+    if (session.scope) core.setPointer(aim.x, aim.y, aim.buttons | (settings.scopeTurbo ? 4 : 0));
+    session.cheats?.engine.run();
+    beforeFrame();
+    core.runFrame();
+    if (session.extras.rumble) shaking.forEach((most, port) => {
+      shaking[port] = Math.max(most, core.rumble(port));
+    });
+    // In fast forward only every third frame's sound is played, so sound
+    // keeps its normal rate (and pitch) and its queue doesn't overflow.
+    if (!fast || meter.frames % FAST_SPEED === 0) audio.push(core.audio(), core.info.audio_rate);
+    ran++;
+    meter.frames++;
+  }
+  if (due > ran) acc = 0; // fell far behind: skip rather than rush
+  // Show the last frame, or the one after it with quicker controls.
+  if (ran) {
+    const show = () => video.draw(core.video());
+    if (settings.runAhead && !fast && !session.noAhead && !session.carts.some(Boolean)) {
+      try { core.peekAhead(settings.runAhead, () => { session.cheats?.engine.run(); }, show); }
+      catch (err) { session.noAhead = true; fail(err); }
+    } else show();
+  }
+  if (ran && session.extras.rumble) {
+    if (settings.rumble) {
+      const pads = input.pads();
+      rumble.forEach((r, port) => r.drive(pads[port], shaking[port], t));
+    }
+    shaking.fill(0);
+  }
+  meter.time += dt;
+  if (meter.time >= 1000) {
+    meter.pct = meter.frames / (meter.time / 1000 * core.fps * speed) * 100;
+    meter.frames = 0;
+    meter.time = 0;
+    showSpeed();
+    showSound();
+  }
+}
+
+// Starts measuring the speed anew, after a pause or a new game.
+function resetMeter() {
+  meter.frames = 0; meter.time = 0; meter.pct = 100;
+  $('sound-badge').hidden = true;      // shown again after a second without sound
+  showSpeed();
+}
+
+// The badge shows fast forward, or the real speed when the computer can't
+// keep up (below 95% for a second), and nothing otherwise.
+function showSpeed() {
+  const badge = $('speed-badge');
+  let text = '';
+  if (session && !paused) {
+    if (fast) {
+      const slow = meter.pct < 95 ? ` (${Math.round(meter.pct * FAST_SPEED)}% speed)` : '';
+      text = `Fast forward ×${FAST_SPEED}${slow}`;
+    } else if (meter.pct < 95) text = `Running at ${Math.round(meter.pct)}% speed`;
+  }
+  badge.hidden = !text;
+  badge.textContent = text;
+}
+
+// A game dropped on the page and played with a controller gives the browser
+// no click or key press, so there is no sound: say what to do.
+let soundFailed = false;
+function showSound() {
+  $('sound-badge').hidden = !session || paused || audio.running || settings.muted || soundFailed;
+}
+
+// Fast forward on or off.
+function setFast(on) {
+  if (!session) return;
+  fast = on;
+  resetMeter();
+  updateUi();
+}
+requestAnimationFrame(loop);
+
+// Some cartridges hold a clock (Pokémon Gold and Ruby, Boktai). The core
+// runs it with the game; session.clockAt is the real time (ms) up to which
+// it has counted. When the game was closed, paused or asleep since, or a
+// save state set the clock back, this gives the core the missing seconds.
+// Returns the seconds the cartridge's clock was moved on.
+function syncClock() {
+  const now = Date.now(), gap = (now - session.clockAt) / 1000;
+  session.clockAt = now;
+  return gap >= 1 && session.core.advanceClock(gap) ? gap : 0;
+}
+
+// Stops or resumes the game; sound left from before is dropped on resuming.
+function setPaused(p) {
+  if (!session) return;
+  paused = p;
+  if (p) audio.suspend(); else { audio.clear(); audio.resume(); }
+  resetMeter();
+  updateUi();
+}
+
+// ------------------------------------------------------------ game saves
+// Whether two saves are the same.
+function sameBytes(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+// Stores the game save if it changed, and those of the Game Boy games in its
+// Transfer Paks, then reads each back to be sure. Returns true when the
+// browser holds the current saves. A failure keeps a warning on screen until
+// a later write succeeds.
+let flushing = null;
+async function flushSave(force) {
+  while (flushing) await flushing;   // one write at a time
+  const s = session;
+  if (!s) return true;
+  const due = [];
+  // A stored save that couldn't be read is never written over.
+  if (s.saveUnread) { s.saveFailed = !sameBytes(s.core.saveRam(), s.lastSave); showSaveWarning(); }
+  else if (s.core.saveRamSize())
+    due.push({ of: s, key: s.gameKey, now: s.core.saveRam(), name: s.name });
+  for (const cart of s.carts) if (cart?.size)
+    due.push({ of: cart, key: cart.key, now: s.core.gbCartSave(cart.port), name: cart.saveName });
+  const changed = due.filter(d => (force && d.of === s) || d.of.saveFailed ||
+    !sameBytes(d.now, d.of.lastSave));
+  if (!changed.length) return !s.saveFailed;
+  let done;
+  flushing = new Promise(r => { done = r; });
+  for (const { of, key, now, name } of changed) {
+    try {
+      await saves.put(key, now, `${s.core.info.system_id} ${s.core.info.core_version}`, name);
+      const back = await saves.get(key);
+      if (!sameBytes(back?.bytes, now))
+        throw new Error('The stored save did not read back the same.');
+      of.lastSave = now;
+      of.saveFailed = false;
+      if (of === s)
+        renderSaveInfo('Saved to this browser ' + new Date().toLocaleTimeString() + '.');
+    } catch (err) {
+      console.error(err);
+      of.saveFailed = true;
+    }
+  }
+  if (s === session) showSaveWarning();
+  flushing = null;
+  done();
+  return !s.saveFailed && changed.every(d => !d.of.saveFailed);
+}
+setInterval(() => { flushSave(false); }, SAVE_INTERVAL_MS);
+// Leaving the page can't wait for a write to finish, so only warn when the
+// last write failed.
+window.addEventListener('pagehide', () => { flushSave(false); });
+window.addEventListener('beforeunload', ev => { if (unsaved()) ev.preventDefault(); });
+
+// A save file whose size differs from the game's save memory. A shorter
+// one is accepted and the rest filled with zeros: other emulators often
+// leave out what this one stores after the game's data (a cartridge clock),
+// or store only the 512 bytes of a small EEPROM chip. A longer one is
+// refused, with both sizes.
+function fitSave(bytes, size) {
+  if (bytes.length === size) return { bytes, note: '' };
+  if (bytes.length > size)
+    throw new Error(`The save is ${bytes.length.toLocaleString()} bytes, but this game uses ` +
+      `${size.toLocaleString()}. It may come from an emulator that lays saves out differently.`);
+  const out = new Uint8Array(size);
+  out.set(bytes);
+  return { bytes: out, note: `The save was ${bytes.length.toLocaleString()} bytes and this game ` +
+    `uses ${size.toLocaleString()}, so the rest was filled with zeros (a cartridge clock, if ` +
+    `any, starts over). ` };
+}
+
+// A Nintendo 64 save here is the cartridge's own save memory, if it has any,
+// then the Controller Pak. Other emulators keep those in separate files
+// (.eep, .sra or .fla, and .mpk): one replaces its part and leaves the rest.
+function fitN64Save(bytes, name, core) {
+  const now = core.saveRam(), own = now.length - PAK_BYTES, n = bytes.length;
+  const swap = /\.(sra|fla)$/i.test(name);    // these keep each four bytes the other way round
+  if (n === now.length) return { bytes, note: '' };
+  if (n >= PAK_BYTES && /\.mpk$/i.test(name)) now.set(bytes.subarray(0, PAK_BYTES), own);
+  else if (own && (n === own || (own <= 2048 && (n === 512 || n === 2048)))) {
+    for (let i = 0; i < Math.min(n, own); i++) now[i] = bytes[swap ? i ^ 3 : i];
+  } else throw new Error(`The save is ${n.toLocaleString()} bytes, but this game uses ` +
+    `${own ? `${own.toLocaleString()}, and ` : ''}32,768 for a Controller Pak (.mpk).`);
+  return { bytes: now, note: '' };
+}
+
+// Where a Game Boy save with a clock says when it was made: seconds since
+// 1970 in its last 8 bytes, 0 if unknown (other emulators keep it too).
+function saveTime(core, bytes) {
+  return core.hasClockFooter()
+    ? new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 8, 8) : null;
+}
+
+const unsaved = () => !!session && (session.saveFailed || session.carts.some(c => c?.saveFailed));
+function showSaveWarning() {
+  $('save-warning').hidden = !unsaved();
+}
+
+// Downloads the save as a file, with the time in it where it has a clock.
+function exportSave() {
+  const bytes = session?.core.saveRam();
+  if (bytes)
+    saveTime(session.core, bytes)?.setBigUint64(0, BigInt(Math.floor(session.clockAt / 1000)),
+      true);
+  if (bytes) download(bytes, `${baseName()}.sav`);
+}
+
+// The line about the game's save memory; `extra` is what just happened to it.
+function renderSaveInfo(extra = '') {
+  const el = $('save-info');
+  if (!session) { el.textContent = 'Load a game to see its save.'; return; }
+  const n = session.core.saveRamSize();
+  el.textContent = n ? `This game has ${n.toLocaleString()} bytes of save memory. ${extra}`
+    : 'This game has no save memory.';
+}
+
+function baseName() {
+  return (session?.name || 'game').replace(/\.[^.]+$/, '');
+}
+
+// ------------------------------------------------------------ save states
+function slotKey(slot = settings.slot) { return `${session.gameKey}:slot${slot}`; }
+
+// Lists the save slots with their dates, and the chosen one's picture.
+// Reads all slots in one go, and draws nothing if the game or slot changed
+// meanwhile (a later call draws instead).
+let slotsDrawn = 0;
+async function refreshSlots() {
+  const call = ++slotsDrawn;
+  const keys = session ? Array.from({ length: SLOTS }, (_, i) => slotKey(i + 1)) : [];
+  const recs = keys.length ? await states.getMany(keys).catch(() => []) : [];
+  if (call !== slotsDrawn) return;
+  const sel = $('slot');
+  const thumb = $('slot-thumb');
+  sel.replaceChildren();
+  for (let i = 1; i <= SLOTS; i++) {
+    let label = `Slot ${i}`;
+    if (session) {
+      const rec = recs[i - 1];
+      label += rec ? ` — ${new Date(rec.created).toLocaleString()}` : ' — empty';
+      if (i === settings.slot) {
+        thumb.hidden = !rec?.thumb;
+        if (rec?.thumb) thumb.src = rec.thumb;
+      }
+    }
+    sel.add(new Option(label, String(i), false, i === settings.slot));
+  }
+  if (!session) thumb.hidden = true;
+}
+
+// Puts the machine in the chosen slot, with a small picture of it.
+async function saveState() {
+  if (!session) return;
+  try {
+    const { core } = session;
+    const bytes = tagState(core.saveState(), session.hash, session.clockAt);
+    await states.put(slotKey(),
+      { bytes, thumb: thumbnail(core.video()), created: Date.now(), name: session.name });
+    status(`Saved state to slot ${settings.slot}.`, 'ok');
+    refreshSlots();
+  } catch (err) { fail(err); }
+}
+
+// Puts a state in the running game, keeping the one before for Undo.
+// `made`: when, for states from before they carried their time.
+function loadStateBytes(bytes, label, made) {
+  const { core } = session;
+  const raw = stateForGame(bytes, session.hash);  // throws for another game's state
+  const undo = { bytes: core.saveState(), clockAt: session.clockAt };
+  core.loadState(raw);         // throws and leaves the machine unchanged on failure
+  session.undo = undo;
+  session.clockAt = untagState(bytes).time || made || Date.now();
+  syncClock();
+  audio.clear();
+  acc = 0;
+  status(`Loaded ${label}.`, 'ok');
+  updateUi();
+}
+
+async function loadState() {
+  if (!session) return;
+  try {
+    const rec = await states.get(slotKey());
+    if (!rec) { status(`Slot ${settings.slot} is empty.`); return; }
+    loadStateBytes(rec.bytes, `slot ${settings.slot}`, rec.created);
+  } catch (err) { fail(err); }
+}
+
+// Returns the machine to where it was when a state was last loaded.
+function undoLoad() {
+  if (!session?.undo) return;
+  try {
+    session.core.loadState(session.undo.bytes);
+    session.clockAt = session.undo.clockAt;
+    syncClock();
+    session.undo = null;
+    audio.clear();
+    status('Went back to before the load.', 'ok');
+    updateUi();
+  } catch (err) { fail(err); }
+}
+
+// ------------------------------------------------------------ controls UI
+function mappingSystem() { return $('map-system').value || 'test'; }
+
+function padLabel(pad) {
+  return `${pad.id}${pad.mapping === 'standard' ? '' : ' (non-standard layout)'}`;
+}
+
+// System, then Device 1 (the keyboard or the first controller) and its
+// buttons, then Device 2 where the system has a second port: the second
+// controller or, on the SNES, the Super Scope. A one-port system's only
+// device is just "Device".
+function renderControls() {
+  const systemId = mappingSystem();
+  const system = systemById(systemId);
+  const live = session && session.core.info.system_id === systemId;
+  const mask = live ? session.core.info.buttons
+    : CORE_INFO[system?.core]?.buttons ?? 0;   // a system not built yet has no buttons to map
+  const ports = live ? session.core.info.ports : CORE_INFO[system?.core]?.ports ?? 1;
+  const pads = input.pads();
+  const two = !!mask && ports >= 2;
+  $('mapping-none').hidden = !!mask;
+  $('device1-box').hidden = !mask;
+  $('device2-box').hidden = !two;
+  if (!mask) return;
+
+  const d1 = $('device');
+  const current = d1.value || KEYBOARD;
+  d1.replaceChildren(new Option('Keyboard', KEYBOARD));
+  if (pads[0]) d1.add(new Option(padLabel(pads[0]), padKey(pads[0])));
+  d1.value = [...d1.options].some(o => o.value === current) ? current : KEYBOARD;
+  $('device-label').textContent = two ? 'Device 1' : 'Device';
+  $('device-note').hidden = !input.layoutUnknown(d1.value, systemId);
+  renderMapping($('mapping'), d1.value, systemId, mask);
+  if (!two) return;
+
+  const d2 = $('device2');
+  d2.replaceChildren(new Option(pads[1] ? padLabel(pads[1]) : 'Second controller (not connected)',
+    'pad'));
+  if (systemId === 'snes') d2.add(new Option('Super Scope (mouse)', 'scope'));
+  d2.value = systemId === 'snes' && settings.snesPort2 === 'scope' ? 'scope' : 'pad';
+  const scope = d2.value === 'scope';
+  const pad2 = scope ? null : pads[1];
+  $('scope-row').hidden = $('scope-note').hidden = !scope;
+  $('pad2-note').hidden = scope || !!pads[1];
+  $('mapping2').hidden = $('mapping2-buttons').hidden = !pad2;
+  $('device2-note').hidden = !pad2 || !input.layoutUnknown(padKey(pad2), systemId);
+  if (pad2) renderMapping($('mapping2'), padKey(pad2), systemId, mask);
+}
+
+// One device's buttons as a table, each with what is mapped to it, Set to
+// replace that and + to add to it.
+function renderMapping(table, device, systemId, mask) {
+  const mapping = input.mappingFor(device, systemId);
+  table.replaceChildren();
+  BUTTONS.forEach((name, bit) => {
+    if (!(mask & (1 << bit))) return;
+    const tr = table.insertRow();
+    tr.dataset.button = name;
+    tr.insertCell().textContent = buttonLabel(name, systemId);
+    const binds = tr.insertCell();
+    binds.className = 'binds';
+    binds.textContent = (mapping[name] || []).map(describeBinding).join(', ') || '—';
+    const actions = tr.insertCell();
+    actions.className = 'actions';
+    const set = document.createElement('button');
+    set.textContent = 'Set';
+    set.title = 'Replace with one new input';
+    set.setAttribute('aria-label', `Set the input for ${buttonLabel(name, systemId)}`);
+    set.onclick = () => capture(tr, device, systemId, name, false);
+    const add = document.createElement('button');
+    add.textContent = '+';
+    add.title = 'Add another input for this button';
+    add.setAttribute('aria-label', `Add another input for ${buttonLabel(name, systemId)}`);
+    add.onclick = () => capture(tr, device, systemId, name, true);
+    actions.append(set, ' ', add);
+  });
+}
+
+// The second controller's device key, or null when there is none.
+function pad2Key() { const p = input.pads()[1]; return p ? padKey(p) : null; }
+
+// Waits for one input for a button and stores it. Returns false if cancelled.
+// `step` ("3 of 8") is shown during Map all.
+async function capture(row, device, systemId, name, append, step = '') {
+  row.classList.add('capturing');
+  const note = $('capture-note');
+  note.hidden = false;
+  $('capture-stop').hidden = false;
+  const press = device === KEYBOARD ? 'key' : 'controller button or stick direction';
+  note.textContent = `Press the ${press} for ${buttonLabel(name, systemId)}` +
+    `${step ? ` (${step})` : ''}. Esc or Stop cancels.`;
+  const binding = await input.captureNext(device);
+  note.hidden = true;
+  $('capture-stop').hidden = true;
+  row.classList.remove('capturing');
+  if (!binding) { renderControls(); return false; }
+  const existing = input.mappingFor(device, systemId)[name] || [];
+  input.setBinding(device, systemId, name,
+    append ? [...new Set([...existing, binding])] : [binding]);
+  return true;
+}
+
+// Asks for every button of the system in turn, each replaced by one input.
+// Stopping part way keeps the buttons already set.
+async function mapAll(table, button, device) {
+  if (!device) return;
+  const systemId = mappingSystem();
+  const names = [...table.rows].map(r => r.dataset.button);
+  button.disabled = true;
+  try {
+    for (let i = 0; i < names.length; i++) {
+      const row = [...table.rows].find(r => r.dataset.button === names[i]);
+      if (!row || !await capture(row, device, systemId, names[i], false,
+        `${i + 1} of ${names.length}`)) break;
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// ------------------------------------------------------------ audio UI
+// The volume of each of the console's sound channels, 100 being normal.
+function channelKey(name) { return `${session.core.info.system_id}:${name}`; }
+
+function applyChannelVolumes() {
+  if (!session) return;
+  session.core.channels.forEach((name, i) => {
+    session.core.setChannelVolume(i, (settings.channelVolumes[channelKey(name)] ?? 100) * 2.56);
+  });
+}
+
+// One volume slider for each sound channel of the running game's console.
+function renderChannels() {
+  const box = $('channels');
+  box.replaceChildren();
+  if (!session) return;
+  session.core.channels.forEach((name, i) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const label = document.createElement('label');
+    label.textContent = name;
+    const range = document.createElement('input');
+    range.type = 'range'; range.min = 0; range.max = 200;
+    range.value = settings.channelVolumes[channelKey(name)] ?? 100;
+    range.title = `${name} volume (100 = normal)`;
+    range.id = label.htmlFor = `channel-${i}`;
+    range.oninput = () => {
+      settings.channelVolumes[channelKey(name)] = +range.value;
+      session.core.setChannelVolume(i, +range.value * 2.56);
+      persist();
+    };
+    row.append(label, range);
+    box.append(row);
+  });
+}
+
+// ------------------------------------------------------------ cheats
+// session.cheats: { mem, engine, list: [{ name, code, type, on, program,
+// format, problem }], search }, or absent where the core has no cheats.
+const SEARCH_ROWS = 100;
+let cheatEditing = null;       // the cheat in the form, or null for a new one
+
+// A cheat with its code read: `program` stays null, and `problem` says why, if
+// it can't be.
+function readCheat(system, { name, code, type, on }) {
+  const c = { name, code, type, on, program: null, format: '', problem: '' };
+  try { Object.assign(c, parseCodes(system, code, type)); } catch (err) { c.problem = err.message; }
+  return c;
+}
+
+// Reads this game's stored cheats and applies those that are on. Returns a
+// note for the status line.
+async function loadCheats() {
+  const s = session;
+  const mem = s.core.cheatMemory();
+  cheatEditing = null;
+  if (mem) {
+    s.cheats = { mem, engine: new CheatEngine(mem), list: [], search: null };
+    let stored = [];
+    try { stored = await cheats.get(s.gameKey) ?? []; } catch { /* storage unavailable: none */ }
+    if (s !== session) return '';
+    s.cheats.list = stored.map(c => readCheat(s.system.id, c));
+    applyCheats();
+  }
+  clearCheatForm();
+  renderCheats();
+  const n = s.cheats?.list.filter(c => c.on && c.program).length ?? 0;
+  return n ? `${n} cheat${n === 1 ? '' : 's'} on.` : '';
+}
+
+// Gives the cheats that are on to the core, and keeps what it says of each.
+function applyCheats() {
+  const { engine, list } = session.cheats;
+  const used = list.filter(c => c.on && c.program);
+  const problems = engine.set(used.map(c => c.program));
+  used.forEach((c, i) => { c.problem = problems[i]; });
+}
+
+// After any change: use the cheats, show them and store them.
+async function cheatsChanged() {
+  const s = session;
+  applyCheats();
+  renderCheats();
+  try {
+    await cheats.put(s.gameKey,
+      s.cheats.list.map(({ name, code, type, on }) => ({ name, code, type, on })));
+  }
+  catch (err) { fail(new Error(`The cheats could not be stored in this browser: ${err.message}`)); }
+}
+
+function clearCheatForm() {
+  cheatEditing = null;
+  $('cheat-name').value = $('cheat-code').value = '';
+  $('cheat-type').value = 'auto';
+  $('cheat-error').hidden = true;
+  renderCheatForm();
+}
+
+// The form's words: it adds a cheat, or changes the one being edited.
+function renderCheatForm() {
+  $('cheat-form-title').textContent = cheatEditing ? 'Change this cheat' : 'Add a cheat';
+  $('cheat-add').textContent = cheatEditing ? 'Save changes' : 'Add cheat';
+  $('cheat-cancel').hidden = !cheatEditing;
+}
+
+// Fills the form, to change a cheat or to finish a new one.
+function editCheat(name, code, type, cheat) {
+  cheatEditing = cheat;
+  $('cheat-name').value = name;
+  $('cheat-code').value = code;
+  $('cheat-type').value = type;
+  $('cheat-error').hidden = true;
+  renderCheatForm();
+  $('cheat-form-title').scrollIntoView({ block: 'nearest' });
+  $('cheat-name').focus();
+}
+
+// Adds the form's cheat, or puts it in place of the one being changed.
+function submitCheat() {
+  if (!session?.cheats) return;
+  const code = $('cheat-code').value.trim();
+  const c = readCheat(session.system.id, {
+      name: $('cheat-name').value.trim() || code.split('\n')[0], code,
+      type: $('cheat-type').value, on: true });
+  $('cheat-error').textContent = c.problem;
+  $('cheat-error').hidden = !c.problem;
+  if (c.problem) return;
+  const { list } = session.cheats;
+  const at = list.indexOf(cheatEditing);
+  if (at >= 0) list[at] = c; else list.push(c);
+  clearCheatForm();
+  cheatsChanged();
+}
+
+function exportCheats() {
+  const list = session?.cheats?.list;
+  if (list?.length) download(new TextEncoder().encode(writeCht(list)), `${baseName()}.cht`);
+}
+
+// Replaces the game's cheats with a file's, after asking if there are any.
+// A file with nothing usable changes nothing.
+async function importCheats(file) {
+  const s = session;
+  if (!s?.cheats) return;
+  try {
+    if (file.size > 1 << 20) throw new Error('This isn\'t a cheat file (.cht).');
+    const { list, skipped } = readCht(await file.text());
+    if (s !== session) return;
+    const read = list.map(c => readCheat(s.system.id, c));
+    const bad = read.filter(c => !c.program).length;
+    if (!read.length) throw new Error(`${file.name} has no cheat codes in it.`);
+    if (bad === read.length)
+      throw new Error(`None of the codes in ${file.name} are for this system. The first problem: ` +
+        `${read[0].problem}`);
+    const count = n => `${n} cheat${n === 1 ? '' : 's'}`;
+    const old = s.cheats.list.length;
+    if (old && !confirm(`Replace this game's ${count(old)} with the ${count(read.length)} in ` +
+        `${file.name}? The current list is deleted. To keep a copy, cancel and use Export cheats ` +
+        `first.`)) {
+      status('Import canceled. Your cheats are unchanged.');
+      return;
+    }
+    s.cheats.list = read;
+    clearCheatForm();
+    await cheatsChanged();
+    const notes = [];
+    if (bad) notes.push(` ${bad} can't be used; the list says why.`);
+    if (skipped)
+      notes.push(` ${skipped} had no code and ${skipped === 1 ? 'was' : 'were'} left out.`);
+    status(`${count(read.length)} imported from ` +
+      `${file.name}${old ? ', replacing the old list' : ''}.${notes.join('')}`, 'ok');
+  } catch (err) { fail(err); }
+}
+
+// The cheat list, each with a checkbox, Edit and Remove.
+function renderCheats() {
+  const state = session?.cheats;
+  $('cheat-box').hidden = !state;
+  $('cheat-none').hidden = !!state;
+  $('cheat-none').textContent = session ? 'This system has no cheats.'
+    : 'Load a game to use cheats.';
+  if (!state) return;
+  $('cheats-export').disabled = !state.list.length;
+  $('cheat-type-row').hidden = session.system.id !== 'gba';
+  $('cheat-examples').textContent = `For example ${exampleCodes(session.system.id)}.`;
+  $('cheat-list').replaceChildren(...state.list.map(c => {
+    const li = document.createElement('li');
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = c.on;
+    box.onchange = () => {
+      c.on = box.checked;
+      if (!c.on && c.program) c.problem = '';
+      cheatsChanged();
+    };
+    const text = document.createElement('div');
+    text.textContent = c.name;
+    const about = document.createElement('p');
+    about.className = c.problem ? 'cheat-problem' : 'hint';
+    about.textContent = c.problem || c.format;
+    text.append(about);
+    label.append(box, text);
+    const edit = document.createElement('button');
+    edit.textContent = 'Edit';
+    edit.setAttribute('aria-label', `Edit ${c.name}`);
+    edit.onclick = () => editCheat(c.name, c.code, c.type, c);
+    const remove = document.createElement('button');
+    remove.textContent = 'Remove';
+    remove.setAttribute('aria-label', `Remove ${c.name}`);
+    remove.onclick = () => {
+      state.list.splice(state.list.indexOf(c), 1);
+      if (cheatEditing === c) clearCheatForm();
+      cheatsChanged();
+    };
+    li.append(label, edit, remove);
+    return li;
+  }));
+  renderSearch();
+}
+
+// The search. The first one can also be for an unknown number: it only
+// remembers every value, to compare with later.
+function renderSearch() {
+  const search = session?.cheats?.search;
+  const test = $('search-test');
+  const chosen = test.value;
+  test.replaceChildren(...(search ? [] : [new Option('is unknown', 'any')]),
+    ...SEARCH_TESTS.filter(([, , number]) => search || number)
+        .filter(([id]) => search || id !== 'by')
+        .map(([id, label]) => new Option(label, id)));
+  test.value = [...test.options].some(o => o.value === chosen) ? chosen : 'eq';
+  $('search-number').hidden = !searchNeedsNumber();
+  $('search-size').disabled = !!search;
+  $('search-go').textContent = search ? 'Narrow down' : 'Search';
+  $('search-new').hidden = !search;
+  $('search-note').textContent = !search ? '' :
+    !search.found ? 'Remembered every value. Play until the number changes, then narrow it down.' :
+    !search.count ? 'No place matches. Start a new search, perhaps with another size.' :
+    `${search.count.toLocaleString()} place${search.count === 1 ? '' : 's'} ` +
+      `left${search.count > SEARCH_ROWS ? `; showing the first ${SEARCH_ROWS}` : ''}.`;
+  const rows = search?.results(SEARCH_ROWS) ?? [];
+  $('search-results').hidden = !rows.length;
+  $('search-results').tBodies[0].replaceChildren(...rows.map(r => {
+    const tr = document.createElement('tr');
+    for (const v of [addressText(session.system.id, r.address), r.value, r.before])
+      tr.insertCell().textContent = String(v);
+    const use = document.createElement('button');
+    use.textContent = 'Use';
+    use.title = 'Make a cheat that holds this value';
+    use.setAttribute('aria-label', `Make a cheat for ${tr.cells[0].textContent}`);
+    use.onclick = () => editCheat('',
+        holdCode(session.system.id, r.address, search.size, +tr.cells[1].textContent), 'auto',
+          null);
+    tr.insertCell().append(use);
+    return tr;
+  }));
+}
+function searchNeedsNumber() {
+  return SEARCH_TESTS.some(([id, , number]) => id === $('search-test').value && number);
+}
+
+// Reads the search form, and starts the search or narrows it down.
+function runSearch() {
+  const state = session?.cheats;
+  if (!state) return;
+  const test = $('search-test').value;
+  let number = 0;
+  if (searchNeedsNumber()) {
+    const text = $('search-number').value.trim().replace(/,/g, '').replace(/^\$/, '0x');
+    number = /^-?\d+$|^0x[0-9a-f]+$/i.test(text) ? Number(text) : NaN;
+    if (Number.isNaN(number)) {
+      $('search-note').textContent = 'Enter a whole number (or a hexadecimal one starting with $).';
+      return;
+    }
+  }
+  const size = +$('search-size').value, range = 2 ** (size * 8);
+  if (number >= range || number < -range / 2) {
+    $('search-note').textContent = `That number doesn't fit in ${size} ` +
+      `byte${size === 1 ? '' : 's'}. ${state.search ? 'Start a new search with' : 'Choose'} a ` +
+      `larger size.`;
+    return;
+  }
+  state.search ??= new MemorySearch(state.mem, state.mem.blocks(), size);
+  if (test !== 'any') state.search.narrow(test, number);
+  renderSearch();
+}
+
+// The values shown follow the game while the panel is open.
+setInterval(() => {
+  const search = session?.cheats?.search;
+  if (!search?.found || !$('cheats').open || $('panel').hidden) return;
+  const rows = $('search-results').tBodies[0].rows;
+  search.results(rows.length).forEach((r, i) => {
+    rows[i].cells[1].textContent = String(r.value);
+  });
+}, 250);
+
+$('cheat-type').append(...GBA_FORMATS.map(([id, label]) => new Option(label, id)));
+$('cheats-export').onclick = exportCheats;
+$('cheats-import').onchange = ev => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (f) importCheats(f);
+};
+$('cheat-add').onclick = submitCheat;
+$('cheat-cancel').onclick = clearCheatForm;
+$('search-go').onclick = runSearch;
+$('search-new').onclick = () => { session.cheats.search = null; renderSearch(); };
+$('search-test').onchange = () => { $('search-number').hidden = !searchNeedsNumber(); };
+$('search-number').onkeydown = ev => { if (ev.key === 'Enter') runSearch(); };
+
+// ------------------------------------------------------------ video UI
+// How the picture reached the player's eyes: the cable and the screen.
+// LCD color correction is a per-system choice, offered only for games
+// shown on a handheld color screen.
+function applyScreen() {
+  const box = $('lcd-colors'), gl = video.filtersAvailable;
+  const lcd = session?.lcd, handheld = !!session?.handheld;
+  const id = session?.system.id, wired = !!id && !handheld && id !== 'test';
+  box.disabled = !lcd || !gl;
+  // With no such game loaded, the box shows whether they are on for all.
+  box.checked = !!(lcd ? settings.lcdColors[id]
+    : SYSTEMS.every(s => !s.lcdColors || settings.lcdColors[s.id]));
+  $('lcd-note').textContent = lcd ? '' : 'For Game Boy Color and Game Boy Advance games.';
+  // A handheld's screen showed every line, so nothing of those is cut.
+  $('trim-edges').disabled = !settings.integerScale || handheld;
+  if (gl) video.filter = handheld ? settings.handheldFilter : settings.filter;
+  video.lcdColors = lcd && box.checked ? lcd : null;
+  video.trim = wired && settings.trimEdges;
+  video.ghosting = handheld && settings.ghosting;
+  video.cable = wired && settings.tvCable !== 'off' ? { kind: settings.tvCable, system: id } : null;
+  renderPreset('tv');
+  renderPreset('handheld');
+  video.redraw();
+}
+
+// Which screen the running game is shown on. Handhelds had their own; the
+// others, and the Super Game Boy, a television. Called when a game starts or
+// changes consoles.
+function chooseScreen() {
+  const { id } = session.system;
+  session.lcd = session.lcdFor();
+  session.handheld = id === 'gba' || (id === 'gb' && (settings.gbModel !== 4 || !!session.lcd));
+}
+
+// The picture settings of a group, 'tv' or 'handheld', as they are now.
+function currentLook(group) {
+  if (group === 'tv') return { filter: settings.filter, cable: settings.tvCable };
+  return { filter: settings.handheldFilter, ghosting: settings.ghosting,
+    lcdColors: { ...settings.lcdColors } };
+}
+
+// A preset as such settings. LCD colors go to every system that has them.
+function presetLook(group, name) {
+  const { filter, cable, ghosting, lcd } = PRESETS[group][name];
+  if (group === 'tv') return { filter, cable };
+  return { filter, ghosting,
+    lcdColors: Object.fromEntries(SYSTEMS.filter(s => s.lcdColors).map(s => [s.id, lcd])) };
+}
+
+// The preset a group's settings amount to, or 'own' if they match none.
+function activePreset(group) {
+  const now = currentLook(group);
+  const same = look => look.filter === now.filter && look.cable === now.cable &&
+    look.ghosting === now.ghosting &&
+    Object.entries(look.lcdColors ?? {}).every(([id, on]) => !!now.lcdColors[id] === on);
+  return Object.keys(PRESETS[group]).find(k => same(presetLook(group, k))) ?? 'own';
+}
+
+// The menu follows the settings. "Your own mix" is there once one was made.
+function renderPreset(group) {
+  const menu = $(`${group}-preset`), active = activePreset(group);
+  menu.replaceChildren(...Object.entries(PRESETS[group]).map(([k, p]) => new Option(p.label, k)));
+  if (active === 'own' || settings.ownLook[group]) menu.add(new Option('Your own mix', 'own'));
+  menu.value = active;
+  menu.disabled = !video.filtersAvailable;
+}
+
+// Changes a group to a preset, or back to the user's own mix. A mix that is
+// on is kept first, so trying a preset never loses it.
+function choosePreset(group, name) {
+  if (activePreset(group) === 'own') settings.ownLook[group] = currentLook(group);
+  const look = name === 'own' ? settings.ownLook[group] : presetLook(group, name);
+  const picked = Object.hasOwn(FILTERS, look.filter) ? look.filter : 'sharp';
+  if (group === 'tv') {
+    settings.filter = $('filter').value = picked;
+    settings.tvCable = Object.hasOwn(CABLES, look.cable) ? look.cable : 'off';
+    $('tv-cable').value = settings.tvCable;
+  } else {
+    settings.handheldFilter = $('handheld-filter').value = picked;
+    settings.ghosting = $('ghosting').checked = !!look.ghosting;
+    settings.lcdColors = { ...look.lcdColors };
+  }
+  persist();
+  applyScreen();
+}
+
+// Settings stored before the two groups had one filter for both, and one mix.
+function splitOldLook() {
+  if (!Object.hasOwn(FILTERS, settings.handheldFilter)) settings.handheldFilter = settings.filter;
+  const { filter, tvCable, ghosting, lcdColors } = settings.ownLook;
+  if (filter)
+    settings.ownLook = { tv: { filter, cable: tvCable },
+      handheld: { filter, ghosting, lcdColors } };
+}
+
+// Televisions hid the edges of the NES picture. The top and bottom 8 lines
+// are never shown: games redraw there. The sides are, as some games use them
+// (Castlevania's score starts at the very left), unless the player hides
+// them for the scraps others leave: at the left up to 16 dots, as that side
+// is often half blanked.
+function applyCrop() {
+  const side = settings.nesEdges;
+  video.crop = session?.system.id === 'nes' ?
+      { left: side ? 16 : 0, right: side ? 8 : 0, top: 8, bottom: 8 } : null;
+}
+
+// ------------------------------------------------------------ BIOS UI
+// One added BIOS or chip file: its name, then size and date, and a Remove
+// button on the right.
+function biosFileCard(name, details) {
+  const line = document.createElement('div');
+  line.className = 'bios-file';
+  const text = document.createElement('div');
+  const nm = document.createElement('div');
+  nm.className = 'bios-file-name';
+  nm.textContent = name;
+  const meta = document.createElement('div');
+  meta.className = 'hint';
+  meta.textContent = details;
+  text.append(nm, meta);
+  const remove = document.createElement('button');
+  remove.textContent = 'Remove';
+  line.append(text, remove);
+  return { line, remove };
+}
+
+// One row for each built system whose core takes a BIOS (from cores.js, so
+// no core has to be started to find out).
+async function renderBios() {
+  const rows = [];
+  for (const sys of SYSTEMS.filter(s => s.core)) {
+    const need = CORE_INFO[sys.core]?.bios ?? BIOS.NONE;
+    if (need === BIOS.NONE) continue;
+    const files = biosList(await biosFiles.get(sys.id).catch(() => null));
+    const row = document.createElement('div');
+    row.className = 'bios';
+    const title = document.createElement('p');
+    title.className = 'bios-title';
+    title.textContent = sys.name;
+    row.append(title);
+    const fileInput = (onFile) => {
+      const file = document.createElement('input');
+      file.type = 'file'; file.hidden = true;
+      file.onchange = ev => {
+        const f = ev.target.files[0];
+        ev.target.value = '';
+        if (f) onFile(f);
+      };
+      return file;
+    };
+    if (sys.biosMulti) {
+      for (const [i, f] of files.entries()) {
+        const { line, remove } = biosFileCard(f.label || f.name,
+          `${f.label ? f.name + ' · ' : ''}${f.bytes.length.toLocaleString()} bytes · added ` +
+            `${new Date(f.added).toLocaleDateString()}`);
+        remove.setAttribute('aria-label', `Remove ${f.name}`);
+        remove.onclick = async () => {
+          try {
+            const left = files.filter((_, k) => k !== i);
+            if (left.length) await biosFiles.put(sys.id, { files: left });
+            else await biosFiles.delete(sys.id);
+            status(`${f.name} removed. It applies from the next game you load.`, 'ok');
+          } catch (err) { fail(err); }
+          renderBios();
+        };
+        row.append(line);
+      }
+      if (!files.length) {
+        const state = document.createElement('p');
+        state.className = 'hint';
+        state.textContent = `No ${sys.biosNoun}s added.`;
+        row.append(state);
+      }
+      const buttons = document.createElement('div');
+      buttons.className = 'row buttons';
+      const add = document.createElement('label');
+      add.className = 'button';
+      add.textContent = 'Add file…';
+      const input = fileInput(f => addChipFile(sys, f));
+      input.id = `bios-file-${sys.id}`;
+      add.append(input);
+      buttons.append(add);
+      row.append(buttons);
+    } else {
+      const rec = files[0];
+      let state;
+      const removeBios = async () => {
+        try {
+          await biosFiles.delete(sys.id);
+          status(`${sys.name} BIOS removed. It applies from the next game you load.`, 'ok');
+        }
+        catch (err) { fail(err); }
+        renderBios();
+      };
+      if (rec) {
+        const card = biosFileCard(rec.name,
+            `${rec.bytes.length.toLocaleString()} bytes · added ` +
+              `${new Date(rec.added).toLocaleDateString()}`);
+        card.remove.setAttribute('aria-label', `Remove ${rec.name}`);
+        card.remove.onclick = removeBios;
+        state = card.line;
+      } else {
+        state = document.createElement('p');
+        state.className = 'hint';
+        state.textContent = need === BIOS.REQUIRED ? 'Not set. Games for this system need one.'
+          : 'Not set. The built-in replacement is used.';
+      }
+      const buttons = document.createElement('div');
+      buttons.className = 'row buttons';
+      const choose = document.createElement('label');
+      choose.className = 'button';
+      choose.textContent = rec ? 'Replace…' : 'Choose file…';
+      const input = fileInput(f => setBios(sys, f));
+      input.id = `bios-file-${sys.id}`;
+      choose.append(input);
+      buttons.append(choose);
+      row.append(state, buttons);
+    }
+    if (sys.biosHint) {
+      const hint = document.createElement('p');
+      hint.className = 'hint';
+      hint.textContent = sys.biosHint;
+      row.append(hint);
+    }
+    rows.push(row);
+  }
+  $('bios-list').replaceChildren(...rows);
+  $('bios-none').hidden = rows.length > 0;
+}
+
+// Tests every kept file with its system's core and deletes those the core
+// won't take or that can't be read back. (The files are copies kept in this
+// browser, so they don't depend on the folder they came from.) A core is
+// started only for a system with files. Returns the names deleted.
+async function checkBiosFiles() {
+  const gone = [];
+  for (const sys of SYSTEMS.filter(s => s.core)) {
+    try {
+      const files = biosList(await biosFiles.get(sys.id));
+      if (!files.length) continue;
+      const good = [];
+      let core = await Core.create(sys.core);
+      for (const f of files) {
+        try { core.loadBios(new Uint8Array(f.bytes)); good.push(f); }
+        catch { gone.push(f.name || `${sys.name} file`); core = await Core.create(sys.core); }
+      }
+      if (good.length === files.length) continue;
+      if (!good.length) await biosFiles.delete(sys.id);
+      else await biosFiles.put(sys.id, { files: good });
+    } catch {
+      /* no storage, or the core didn't load: nothing is known about the
+       * files, so they stay */
+    }
+  }
+  if (gone.length) renderBios();
+  return gone;
+}
+
+// Checks the file with a fresh core before keeping it.
+async function setBios(sys, file) {
+  await biosReady;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const core = await Core.create(sys.core);
+    try { core.loadBios(bytes); }
+    catch (err) {
+      throw new Error(`${file.name} wasn't accepted as a ${sys.name} BIOS. ${err.message}`);
+    }
+    await biosFiles.put(sys.id, { bytes, name: file.name, added: Date.now() });
+    status(`${sys.name} BIOS set to ${file.name}. It applies from the next game you load.`, 'ok');
+  } catch (err) { fail(err); }
+  renderBios();
+}
+
+// What a kept file is, whichever version: the core's name for it without
+// the "(Nintendo)" that marks the console maker's own.
+function biosKind(f) {
+  return `${(f.label || f.name).replace(/ \([^)]*\)$/, '')}:${f.bytes.length}`;
+}
+function isOfficial(f) { return !!f.label?.endsWith('(Nintendo)'); }
+
+// Adds a chip or boot file after a fresh core accepts it. A file the core
+// names the same as one already kept (the same chip, or the same half of its
+// firmware) replaces it.
+async function addChipFile(sys, file) {
+  await biosReady;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const core = await Core.create(sys.core);
+    let label;
+    try { label = core.loadBios(bytes); }
+    catch (err) {
+      throw new Error(`${file.name} wasn't accepted as a ${sys.name} ${sys.biosNoun}. ` +
+        `${err.message}`);
+    }
+    const entry = { bytes, name: file.name, label, added: Date.now() };
+    const files = biosList(await biosFiles.get(sys.id).catch(() => null))
+        .filter(f => biosKind(f) !== biosKind(entry));
+    files.push(entry);
+    await biosFiles.put(sys.id, { files });
+    status(`${file.name} added${label ? ` (${label})` : ''}. It applies from the next game you ` +
+      `load.`, 'ok');
+  } catch (err) { fail(err); }
+  renderBios();
+}
+
+// Offers every file in a chosen folder, or those dropped, to each system that
+// takes a BIOS, and keeps what the cores accept:
+// - a system with several chip files keeps each accepted one (a newer file
+//   of the same kind replaces the old one). Files go largest first, and a
+//   part whose name extends a kept file's (the "DSP-1 program" half of a
+//   kept "DSP-1") is left out.
+// - a system with one BIOS takes one only if it has none yet: the file its
+//   core names as the console maker's own, else the only file it accepts.
+//   Several others are listed for the user to choose from.
+async function importBiosFolder(fileList) {
+  await biosReady;
+  const MAX = 1 << 20;   // BIOS and chip files are small; skip games and databases
+  const files = [...fileList].filter(f => f.size > 0 && f.size <= MAX && !f.name.startsWith('.'))
+    .sort((x, y) => y.size - x.size || x.name.localeCompare(y.name));
+  if (!files.length) { status('No files of BIOS size were found there.', 'error'); return; }
+  const bytesOf = new Map();
+  const read = async f => {
+    if (!bytesOf.has(f)) bytesOf.set(f, new Uint8Array(await f.arrayBuffer()));
+    return bytesOf.get(f);
+  };
+  const lines = [];
+  try {
+    for (const sys of SYSTEMS.filter(s => s.core && s.id !== 'test')) {
+      if ((CORE_INFO[sys.core]?.bios ?? BIOS.NONE) === BIOS.NONE) continue;
+      const core = await Core.create(sys.core);
+      const kept = biosList(await biosFiles.get(sys.id).catch(() => null));
+      if (sys.biosMulti) {
+        const added = [];
+        let list = kept;
+        for (const f of files) {
+          const bytes = await read(f);
+          let label;
+          try { label = core.loadBios(bytes); } catch { continue; }
+          const entry = { bytes, name: f.name, label, added: Date.now() };
+          const old = list.find(e => biosKind(e) === biosKind(entry));
+          if (old) {
+            // Of several versions in the folder, the console maker's own is
+            // kept, else the first; and it is never replaced by another's.
+            if (!isOfficial(entry) && (isOfficial(old) || added.includes(old)) ||
+                added.includes(old) && isOfficial(old)) continue;
+            list = list.filter(e => e !== old);
+            if (added.includes(old)) added.splice(added.indexOf(old), 1);
+          } else if (label && added.some(e => label.startsWith(e.label + ' '))) continue;
+          list = [...list, entry];
+          added.push(entry);
+        }
+        if (added.length) {
+          await biosFiles.put(sys.id, { files: list });
+          const names = added.map(e => e.label ? `${e.label} (${e.name})` : e.name);
+          lines.push(`${sys.name}: added ${names.join(', ')}.`);
+        }
+        continue;
+      }
+      const accepted = [];
+      for (const f of files) {
+        const bytes = await read(f);
+        try {
+          accepted.push({ f, bytes, label: core.loadBios(bytes) });
+        } catch { /* not this system's */ }
+      }
+      if (!accepted.length) continue;
+      if (kept.length) {
+        lines.push(`${sys.name}: kept your current BIOS ${kept[0].name}.`);
+        continue;
+      }
+      const unique = accepted.filter((a, i) =>
+          accepted.findIndex(b => b.bytes.length === a.bytes.length &&
+            b.bytes.every((v, k) => v === a.bytes[k])) === i);
+      const pick = unique.find(a => /Nintendo/.test(a.label)) ?? (unique.length === 1 ? unique[0]
+        : null);
+      if (!pick) {
+        lines.push(`${sys.name}: several possible BIOS files ` +
+          `(${unique.map(a => a.f.name).join(', ')}); choose one below.`);
+        continue;
+      }
+      await biosFiles.put(sys.id, { bytes: pick.bytes, name: pick.f.name, added: Date.now() });
+      lines.push(`${sys.name}: set to ${pick.f.name}${pick.label ? ` (${pick.label})` : ''}.`);
+    }
+  } catch (err) { fail(err); }
+  status(lines.length ? `${lines.join(' ')} This applies from the next game you load.`
+      : 'None of those files is a BIOS, boot or chip file these systems take.',
+      lines.length ? 'ok' : 'error');
+  renderBios();
+}
+
+$('bios-folder').addEventListener('change', ev => {
+  const list = ev.target.files;
+  if (list?.length) importBiosFolder([...list]).finally(() => { ev.target.value = ''; });
+});
+
+// Folders and files dropped on the BIOS section go the same way.
+const biosBox = $('bios');
+biosBox.addEventListener('dragover', ev => {
+  ev.preventDefault();
+  biosBox.classList.add('dragging');
+});
+biosBox.addEventListener('dragleave', ev => {
+  if (!biosBox.contains(ev.relatedTarget)) biosBox.classList.remove('dragging');
+});
+biosBox.addEventListener('drop', async ev => {
+  ev.preventDefault();
+  biosBox.classList.remove('dragging');
+  // Entries and files must be taken during the event.
+  const dirs = [...(ev.dataTransfer.items || [])].map(it => it.webkitGetAsEntry?.())
+      .filter(e => e?.isDirectory);
+  const names = new Set(dirs.map(d => d.name));
+  // a folder is listed here too
+  const files = [...ev.dataTransfer.files].filter(f => !names.has(f.name));
+  if (!dirs.length && !files.length) return;
+  biosBox.open = true;
+  try {
+    for (const dir of dirs) {
+      status(`Reading ${dir.name}…`);
+      files.push(...(await listEntry(dir, '', name => !name.startsWith('.'))).map(it => it.file));
+    }
+    await importBiosFolder(files);
+  } catch (err) { fail(err); }
+});
+
+// ------------------------------------------------------------ UI state
+// Shows on the page what can be done now: which buttons work, and the badges
+// and labels.
+function updateUi() {
+  const on = !!session;
+  for (const id of ['pause', 'reset', 'power', 'close-game', 'state-save', 'state-load',
+      'state-export', 'state-import'])
+    $(id).disabled = !on;
+  $('state-import-label').classList.toggle('disabled', !on);
+  const hasSave = on && session.core.saveRamSize() > 0;
+  $('save-export').disabled = !hasSave;
+  $('save-import').disabled = !hasSave;
+  $('save-import-label').classList.toggle('disabled', !hasSave);
+  $('state-undo').disabled = !session?.undo;
+  $('pause').textContent = paused ? 'Resume' : 'Pause';
+  $('fast').disabled = !on;
+  $('fast').setAttribute('aria-pressed', String(on && fast));
+  $('fast').classList.toggle('active', on && fast);
+  $('paused-badge').hidden = !(on && paused);
+  $('placeholder').hidden = on;
+  $('game-title').textContent = on ? `${session.core.info.system_name} — ${session.name}` : '';
+  $('screen').setAttribute('aria-label',
+      on ? `Game screen: ${session.core.info.system_name}, ` +
+        `${session.name}${paused ? ', paused' : ''}`
+      : 'Game screen: no game loaded');
+  renderSaveInfo();
+}
+
+// Fills every setting's control with its stored value, and stores and applies
+// what the user changes. A stored value no longer offered falls back to the
+// default.
+function initSettingsUi() {
+  splitOldLook();
+  for (const group of Object.keys(PRESETS))
+    $(`${group}-preset`).onchange = ev => choosePreset(group, ev.target.value);
+  for (const [id, key] of [['filter', 'filter'], ['handheld-filter', 'handheldFilter']]) {
+    const menu = $(id);
+    for (const [k, v] of Object.entries(FILTERS)) menu.add(new Option(v, k));
+    menu.value = video.filtersAvailable ? settings[key] : 'sharp';
+    menu.disabled = !video.filtersAvailable;
+    menu.onchange = () => {
+      settings[key] = menu.value;
+      persist();
+      applyScreen();
+    };
+  }
+  if (!video.filtersAvailable) {
+    video.filter = 'sharp';
+    $('tv-cable').disabled = $('ghosting').disabled = true;
+    $('video-note').textContent = 'This browser has no WebGL2, so filters are unavailable.';
+  }
+
+  const integer = $('integer-scale');
+  integer.checked = video.integerScale = settings.integerScale;
+  integer.onchange = () => {
+    video.integerScale = settings.integerScale = integer.checked;
+    persist();
+    applyScreen();
+  };
+  const trim = $('trim-edges');
+  trim.checked = settings.trimEdges;
+  trim.onchange = () => { settings.trimEdges = trim.checked; persist(); applyScreen(); };
+
+  const edges = $('nes-edges');
+  edges.checked = settings.nesEdges;
+  edges.onchange = () => { settings.nesEdges = edges.checked; persist(); applyCrop(); };
+
+  const ahead = $('run-ahead');
+  ahead.value = String(settings.runAhead);
+  if (ahead.selectedIndex < 0) ahead.value = String(settings.runAhead = 0);
+  ahead.onchange = () => {
+    settings.runAhead = +ahead.value; persist();
+    const sooner = settings.runAhead === 1 ? 'one picture' : 'two pictures';
+    status(settings.runAhead ? `Controls answer ${sooner} sooner.`
+      : 'Controls answer as on the console.', 'ok');
+  };
+
+  const cable = $('tv-cable');
+  for (const [k, v] of Object.entries(CABLES)) cable.add(new Option(v, k));
+  if (!Object.hasOwn(CABLES, settings.tvCable)) settings.tvCable = 'off';
+  cable.value = settings.tvCable;
+  cable.onchange = () => { settings.tvCable = cable.value; persist(); applyScreen(); };
+  const ghosting = $('ghosting');
+  ghosting.checked = settings.ghosting;
+  ghosting.onchange = () => { settings.ghosting = ghosting.checked; persist(); applyScreen(); };
+
+  $('lcd-colors').onchange = ev => {
+    if (!session?.lcd) return;
+    settings.lcdColors[session.system.id] = ev.target.checked;
+    persist();
+    applyScreen();
+  };
+  applyScreen();
+
+  const af = $('audio-filter');
+  for (const [k, v] of Object.entries(AUDIO_FILTERS)) af.add(new Option(v.label, k));
+  af.value = settings.audioFilter;
+  audio.setFilter(settings.audioFilter);
+  af.onchange = () => { settings.audioFilter = af.value; audio.setFilter(af.value); persist(); };
+
+  const vol = $('volume');
+  vol.value = Math.round(settings.volume * 100);
+  audio.setVolume(settings.volume);
+  vol.oninput = () => {
+    settings.volume = vol.value / 100;
+    audio.setVolume(settings.volume);
+    persist();
+  };
+
+  const mute = $('mute');
+  mute.checked = settings.muted;
+  audio.setMuted(settings.muted);
+  mute.onchange = () => { settings.muted = mute.checked; audio.setMuted(mute.checked); persist(); };
+  const oc = $('overclock');
+  oc.value = String(settings.overclock);
+  if (oc.selectedIndex < 0) oc.value = '100';
+  oc.onchange = () => {
+    settings.overclock = +oc.value; persist();
+    session?.core.setOverclock(settings.overclock);
+    status(settings.overclock > 100 ? `CPU overclock set to ${settings.overclock}%.`
+      : 'CPU overclock off.', 'ok');
+  };
+
+  // Said after a choice of console, if a game it matters for is running.
+  const RESTART_NOTE = ' Press Power cycle to restart this game on it; save in the game first.';
+  const gbm = $('gb-model');
+  gbm.append(...GB_MODELS.map((name, i) => new Option(name, i)));
+  gbm.value = String(settings.gbModel);
+  if (gbm.selectedIndex < 0) gbm.value = '0';
+  gbm.onchange = () => {
+    settings.gbModel = +gbm.value; persist();
+    const model = settings.gbModel ? `a ${GB_MODELS[settings.gbModel]}`
+      : 'the console each was made for';
+    status(`Game Boy games will run on ${model}.${session?.system.id === 'gb' ? RESTART_NOTE : ''}`,
+      'ok');
+  };
+
+  const nesr = $('nes-region');
+  nesr.append(...NES_REGIONS.map((name, i) => new Option(name, i)));
+  nesr.value = String(settings.nesRegion);
+  if (nesr.selectedIndex < 0) nesr.value = '0';
+  nesr.onchange = () => {
+    settings.nesRegion = +nesr.value; persist();
+    const region = ['the console each was made for', 'the American and Japanese console',
+      'the European console'][settings.nesRegion];
+    status(`NES games will run on ${region}.${session?.system.id === 'nes' ? RESTART_NOTE : ''}`,
+      'ok');
+  };
+
+  $('device2').onchange = () => {
+    if (mappingSystem() === 'snes') {
+      settings.snesPort2 = $('device2').value; persist();
+      applyPort2();
+      status(settings.snesPort2 === 'scope' ? 'Super Scope in SNES port 2: aim with the mouse.'
+          : 'Controller in SNES port 2.', 'ok');
+    }
+    renderControls();
+  };
+  const tm = $('tilt-mouse');
+  tm.checked = settings.tiltMouse;
+  tm.onchange = () => { settings.tiltMouse = tm.checked; persist(); };
+  const rm = $('rumble');
+  rm.checked = settings.rumble;
+  rm.onchange = () => { settings.rumble = rm.checked; persist(); if (!rm.checked) stopRumble(); };
+  const light = $('light');
+  light.value = String(settings.light);
+  light.oninput = () => {
+    settings.light = +light.value;
+    if (session?.extras.light) session.core.setLight(settings.light);
+  };
+  light.onchange = persist;
+
+  const turbo = $('scope-turbo');
+  turbo.checked = settings.scopeTurbo;
+  turbo.onchange = () => { settings.scopeTurbo = turbo.checked; persist(); };
+
+  const mapSys = $('map-system');
+  for (const s of SYSTEMS)
+    mapSys.add(new Option(s.name + (s.core ? '' : ' (not built yet)'), s.id));
+  mapSys.value = 'test';
+  mapSys.onchange = renderControls;
+  $('device').onchange = renderControls;
+  $('mapping-reset').onclick = () => input.resetMapping($('device').value, mappingSystem());
+  $('mapping-all').onclick = () => mapAll($('mapping'), $('mapping-all'), $('device').value);
+  $('mapping2-reset').onclick = () => {
+    const k = pad2Key();
+    if (k) input.resetMapping(k, mappingSystem());
+  };
+  $('mapping2-all').onclick = () => mapAll($('mapping2'), $('mapping2-all'), pad2Key());
+  $('capture-stop').onclick = () => input.cancelCapture();
+
+  const built = SYSTEMS.filter(s => s.core && s.id !== 'test').map(s => s.name);
+  const planned = SYSTEMS.filter(s => !s.core).map(s => s.name);
+  $('supported').textContent = built.length
+    ? `Supported: ${built.join(', ')}.`
+    : `No consoles are built yet (planned: ${planned.join(', ')}). Try the Test system.`;
+  $('file').accept = SYSTEMS.flatMap(s => s.extensions.map(e => '.' + e)).concat('.zip').join(',');
+}
+
+// ------------------------------------------------------------ events
+$('file').onchange = ev => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (f) openFile(f);
+};
+$('test-system').onclick = async () => {
+  try {
+    await startGame({ name: 'Test system', bytes: new Uint8Array(0), system: systemById('test') });
+  }
+  catch (err) { fail(err); }
+};
+$('pause').onclick = () => setPaused(!paused);
+
+// Shows the start screen again, once a game has closed.
+function gameClosed() {
+  paused = false;
+  autoPaused = false;
+  resetMeter();
+  updateUi();
+  refreshSlots();
+  renderControls();
+}
+$('close-game').onclick = async () => {
+  if (!session) return;
+  const name = session.name;
+  if (!await closeGame()) return;
+  gameClosed();
+  status(`Closed ${name}.`, 'ok');
+};
+
+// The settings panel opens and closes; closed, the game has the window.
+function applyPanel() {
+  $('panel').hidden = !settings.panelOpen;
+  $('panel-toggle').setAttribute('aria-expanded', String(settings.panelOpen));
+  if (settings.panelOpen) $('toast').hidden = true;
+  requestAnimationFrame(() => video.redraw());
+}
+$('panel-toggle').onclick = () => {
+  settings.panelOpen = !settings.panelOpen;
+  persist();
+  applyPanel();
+};
+applyPanel();
+
+// ------------------------------------------------------------ backup
+const NOTE_KEY = 'multi-emu-note';     // a message to show after a restart
+const counted = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const biosCount = data => data.bios.reduce((n, [, r]) => n + biosList(r).length, 0);
+// What a backup holds, for the messages.
+const contents = d => [
+  counted(d.saves.length, 'game save'), counted(d.states.length, 'save state'),
+  `cheats for ${counted(d.cheats.length, 'game')}`, counted(biosCount(d), 'BIOS file'),
+].join(', ');
+
+// Export everything.
+$('backup-export').onclick = async ev => {
+  const button = ev.currentTarget;
+  button.disabled = true;
+  try {
+    if (!await flushSave(false))
+      throw new Error(`Nothing was exported: the save for ${session.name} could not be stored ` +
+        `first. Use Export save for it.`);
+    status('Making the backup…');
+    const data = await everything.read();
+    data.cheats = data.cheats.filter(([, list]) => list.length);
+    const zip = await writeBackup(data, settings);
+    const d = new Date(), two = n => String(n).padStart(2, '0');
+    const day = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+    download(zip, `multi-emu-backup-${day}.zip`);
+    status(`Backup made (${(zip.size / 1048576).toFixed(1)} MB): ${contents(data)}, and your ` +
+      `settings.`, 'ok');
+  } catch (err) { fail(err); }
+  button.disabled = false;
+};
+
+// Import a backup: says what it replaces and what here is newer, asks, writes
+// it all and restarts the player.
+$('backup-import').onchange = async ev => {
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if (!file || loading) return;
+  loading = true;                       // no game starts meanwhile
+  try {
+    if (file.size > 1 << 30) throw new Error('That file is too large to be a backup.');
+    status('Reading the backup…');
+    const data = await readBackup(new Uint8Array(await file.arrayBuffer()));
+    await flushSave(false);             // so the running game's save is compared too
+    const here = await everything.read();
+    const replaced = [], newer = [];
+    for (const [store, label, date] of [['saves', 'game save', 'updated'],
+        ['states', 'save state', 'created'],
+          ['cheats', 'cheat list'], ['bios', 'system\'s BIOS files']]) {
+      const mine = new Map(here[store]);
+      const same = data[store].filter(([k]) => mine.has(k));
+      if (same.length)
+        replaced.push(counted(same.length, label,
+          store === 'bios' ? 'systems\' BIOS files' : undefined));
+      const later = date ? same.filter(([k, r]) => mine.get(k)[date] > r[date]).length : 0;
+      if (later) newer.push(counted(later, label));
+    }
+    const when = data.created ? ` made ${new Date(data.created).toLocaleString()}` : '';
+    if (!confirm(`Import this backup${when}?\n\nIt holds ` +
+        `${contents(data)}${data.settings ? ', and settings' : ''}.\n\n` +
+          (replaced.length ? `It replaces what is here now: ` +
+            `${replaced.join(', ')}${data.settings ? ', and your settings' : ''}. This can't be ` +
+            `undone.\n\n`
+              : data.settings ? 'It replaces your settings.\n\n' : '') +
+          (newer.length ? `Warning: ${newer.join(' and ')} here ` +
+            `${newer.length === 1 && newer[0].startsWith('1 ') ? 'is' : 'are'} newer than the ` +
+            `backup's.\n\n` : '') +
+          `Other games keep theirs. The player then ` +
+            `restarts${session ? `, closing ${session.name}` : ''}.`)) {
+      status('Import canceled. Nothing was changed.');
+      return;
+    }
+    if (!await closeGame()) { status('Import canceled. Nothing was changed.'); return; }
+    updateUi();
+    await everything.write(data);
+    if (data.settings) {
+      const known = Object.fromEntries(Object.entries(data.settings)
+        .filter(([k]) => Object.hasOwn(DEFAULTS, k)));
+      // An older backup's one filter was for the handhelds too.
+      if (known.filter) known.handheldFilter ??= known.filter;
+      saveSettings({ ...settings, ...known });
+    }
+    try {
+      sessionStorage.setItem(NOTE_KEY,
+        `Backup imported: ${contents(data)}${data.settings ? ', and settings' : ''}.`);
+    } catch { /* only the message is lost */ }
+    location.reload();
+  } catch (err) { fail(err); }
+  finally { loading = false; }
+};
+
+// Reset everything.
+$('factory-reset').onclick = async () => {
+  if (!confirm('Delete everything this player keeps in this browser?\n\n' +
+               'Game saves, save states, cheats, BIOS files, controller mappings, shortcuts and ' +
+               'video and audio settings are all deleted, and the player starts over as new. ' +
+               'This can\'t be undone.')) return;
+  session = null;            // closes the game without storing its save
+  try { await eraseAll(); }
+  catch (err) { fail(err); return; }
+  location.reload();
+};
+$('fast').onclick = () => setFast(!fast);
+$('reset').onclick = () => { if (session) { session.core.reset(false); status('Reset.'); } };
+$('power').onclick = () => {
+  if (!session) return;
+  flushSave(false);
+  session.core.setModel(settings.gbModel);     // a newly chosen console takes over here
+  session.setRegion();
+  session.core.reset(true);
+  chooseScreen();
+  applyScreen();
+  if (session.cheats?.search && session.system.id === 'gb') {
+    session.cheats.search = null;              // its memory may differ now
+    renderSearch();
+  }
+  audio.clear();
+  status('Power cycled.');
+};
+
+$('slot').onchange = ev => { settings.slot = +ev.target.value; persist(); refreshSlots(); };
+$('state-save').onclick = saveState;
+$('state-load').onclick = loadState;
+$('state-undo').onclick = undoLoad;
+$('state-export').onclick = () => {
+  try {
+    download(tagState(session.core.saveState(), session.hash, session.clockAt),
+      `${baseName()}.${session.core.info.system_id}.mstate`);
+  }
+  catch (err) { fail(err); }
+};
+$('state-import').onchange = async ev => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (!f || !session) return;
+  try { loadStateBytes(new Uint8Array(await f.arrayBuffer()), f.name); }
+  catch (err) { fail(err); }
+};
+
+$('save-export').onclick = exportSave;
+$('save-warning-export').onclick = () => {
+  if (session?.saveFailed) exportSave();
+  for (const cart of session?.carts ?? []) if (cart?.saveFailed) exportCartSave(cart);
+};
+$('save-import').onchange = async ev => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (!f || !session) return;
+  try {
+    const given = new Uint8Array(await f.arrayBuffer()), { core } = session;
+    const fit = core.hasPaks() ? fitN64Save(given, f.name, core)
+      : fitSave(given, core.saveRamSize());
+    // The clock goes on from when the save was made: as it says itself, or
+    // the file's date. A save without a clock starts a new one.
+    const time = saveTime(core, fit.bytes), made = time?.getUint32(0, true) * 1000;
+    time?.setBigUint64(0, 0n, true);
+    core.setSaveRam(fit.bytes);
+    session.saveUnread = false;             // the user chose this one instead
+    core.reset(true);
+    session.clockAt = given.length < fit.bytes.length - 4 ? Date.now() : made || f.lastModified ||
+      Date.now();
+    syncClock();
+    audio.clear();
+    await flushSave(true);
+    status(`Save imported; the game was restarted so it reads it. ${fit.note}`, 'ok');
+  } catch (err) { fail(err); }
+};
+
+// ------------------------------------------------------------ shortcuts
+// Player actions, each with a keyboard key or combination and, if the user
+// sets one, a controller button or combination; changeable in Controls.
+// settings.hotkeys[id] = { keys: [codes], pad: [button numbers] | null };
+// a missing entry means the default key and no controller shortcut.
+const ACTIONS = [
+  { id: 'save', label: 'Save state', key: 'F5', run: () => saveState() },
+  { id: 'load', label: 'Load state', key: 'F8', run: () => loadState() },
+  { id: 'pause', label: 'Pause or resume', key: 'F3', run: () => setPaused(!paused) },
+  { id: 'fast', label: 'Fast forward', key: 'F4', run: () => setFast(!fast) },
+];
+function shortcutFor(a) {
+  const v = settings.hotkeys[a.id];
+  if (typeof v === 'string') return { keys: [v], pad: null };   // older settings: one key
+  const keys = Array.isArray(v?.keys) && v.keys.length
+    ? v.keys.filter(k => typeof k === 'string') : [a.key];
+  const pad = Array.isArray(v?.pad) && v.pad.length ? v.pad.filter(Number.isInteger) : null;
+  return { keys, pad };
+}
+// Shortcuts as the user reads them.
+const keysName = keys => keys.map(k => describeBinding('key:' + k)).join(' + ');
+const padName = pad => (pad ? pad.map(describePadButton).join(' + ') : '—');
+
+// Hands the shortcuts to input.js, and names them wherever the page does.
+function applyHotkeys() {
+  input.shortcuts = ACTIONS.map(a => ({ ...shortcutFor(a), run: a.run }));
+  const name = id => keysName(shortcutFor(ACTIONS.find(a => a.id === id)).keys);
+  $('pause').title = `Pause or resume (${name('pause')})`;
+  $('fast').title = `Run at ${FAST_SPEED}× speed until pressed again (${name('fast')})`;
+  $('state-save').title = name('save');
+  $('state-load').title = name('load');
+  $('state-hint').textContent = `${name('save')} saves, ${name('load')} loads the selected slot.`;
+  renderHotkeys();
+}
+
+const combo = text => Object.assign(document.createElement('span'),
+  { className: 'combo', textContent: text });
+
+// The table of actions, with each one's keyboard and controller shortcut.
+function renderHotkeys() {
+  const table = $('hotkey-table');
+  table.replaceChildren();
+  const head = table.insertRow();
+  for (const t of ['', 'Keyboard', 'Controller']) {
+    const th = document.createElement('th');
+    th.textContent = t;
+    head.append(th);
+  }
+  for (const a of ACTIONS) {
+    const sc = shortcutFor(a);
+    const tr = table.insertRow();
+    tr.insertCell().textContent = a.label;
+    const keyCell = tr.insertCell();
+    keyCell.className = 'binds';
+    const setKey = document.createElement('button');
+    setKey.textContent = 'Set';
+    setKey.setAttribute('aria-label', `Set the keyboard shortcut for ${a.label}`);
+    setKey.onclick = () => captureShortcut(a, tr, 'key');
+    keyCell.append(combo(keysName(sc.keys)), ' ', setKey);
+    const padCell = tr.insertCell();
+    padCell.className = 'binds';
+    const setPad = document.createElement('button');
+    setPad.textContent = 'Set';
+    setPad.setAttribute('aria-label', `Set the controller shortcut for ${a.label}`);
+    setPad.onclick = () => captureShortcut(a, tr, 'pad');
+    padCell.append(combo(padName(sc.pad)), ' ', setPad);
+    if (sc.pad) {
+      const clear = document.createElement('button');
+      clear.textContent = '×';
+      clear.title = 'Remove the controller shortcut';
+      clear.setAttribute('aria-label', `Remove the controller shortcut for ${a.label}`);
+      clear.onclick = () => {
+        settings.hotkeys[a.id] = { keys: sc.keys, pad: null };
+        persist();
+        applyHotkeys();
+      };
+      padCell.append(' ', clear);
+    }
+  }
+}
+
+// Records a key or controller combination for an action. One already used
+// by another action moves to it from this one (the two swap), so no two
+// actions share a combination.
+async function captureShortcut(action, row, kind) {
+  row.classList.add('capturing');
+  const note = $('capture-note');
+  note.hidden = false;
+  $('capture-stop').hidden = false;
+  note.textContent = kind === 'key'
+    ? `Press the key, or hold the keys together, for ${action.label}, then let go. Esc or Stop ` +
+      `cancels.`
+    : `On a controller, press the button, or hold the buttons together, for ${action.label}, ` +
+      `then let go. Esc or Stop cancels.`;
+  const combo = await input.captureCombo(kind);
+  note.hidden = true;
+  $('capture-stop').hidden = true;
+  row.classList.remove('capturing');
+  if (!combo) return;
+  const field = kind === 'key' ? 'keys' : 'pad';
+  const mine = shortcutFor(action);
+  const other = ACTIONS.find(a => a !== action && Input.sameCombo(shortcutFor(a)[field], combo));
+  if (other) {
+    const theirs = shortcutFor(other);
+    theirs[field] = mine[field];
+    settings.hotkeys[other.id] = theirs;
+  }
+  mine[field] = combo;
+  settings.hotkeys[action.id] = mine;
+  persist();
+  applyHotkeys();
+}
+$('hotkeys-reset').onclick = () => { settings.hotkeys = {}; persist(); applyHotkeys(); };
+applyHotkeys();
+
+// ------------------------------------------------- starting the sound
+// Sound may only start after a user gesture.
+const startAudio = () => {
+  if (audio.running || (audio.ctx && paused)) return;
+  audio.start().then(() => { soundFailed = false; $('audio-note').textContent = ''; showSound(); })
+    .catch(err => {
+      soundFailed = true;
+      $('audio-note').textContent = 'Sound is unavailable: ' + err.message;
+      showSound();
+    });
+};
+
+// ---------------------------------------------------- the Super Scope
+// The Super Scope (SNES port 2): the mouse over the picture aims it.
+// aim.x/y are the core's output pixels, -1 when the mouse is off the picture.
+const aim = { x: -1, y: -1, buttons: 0 };
+function applyPort2() {
+  if (!session) return;
+  const on = session.system.id === 'snes' && settings.snesPort2 === 'scope' &&
+    session.core.hasPointer();
+  session.scope = on;
+  session.core.setDevice(1, on ? 1 : 0);
+  $('screen').classList.toggle('aiming', on);
+}
+
+// Where on the picture the mouse points; -1 when it is off the picture.
+function aimAt(ev) {
+  const p = video.toPicture(ev.clientX, ev.clientY);
+  aim.x = p ? p.x : -1; aim.y = p ? p.y : -1;
+}
+const screenEl = $('screen');
+
+// ------------------------------------------------- cartridge extras
+// one for each controller
+const rumble = [0, 1, 2, 3].map(() => new Rumble()), camera = new CameraFeed();
+const stopRumble = () => {
+  const pads = input.pads();
+  rumble.forEach((r, port) => r.stop(pads[port]));
+};
+const shaking = [0, 0, 0, 0];           // each motor's strongest in the frames just run
+const mouseTilt = { x: 0, y: 0, angle: 0, seen: 0 };
+screenEl.addEventListener('pointermove', ev => {
+  const r = screenEl.getBoundingClientRect(), half = Math.min(r.width, r.height) / 2;
+  mouseTilt.x = Math.max(-1, Math.min(1, (ev.clientX - r.left - r.width / 2) / half));
+  mouseTilt.y = Math.max(-1, Math.min(1, (ev.clientY - r.top - r.height / 2) / half));
+});
+screenEl.addEventListener('pointerleave', () => { mouseTilt.x = mouseTilt.y = 0; });
+
+// Shows the panel's controls for what this cartridge or console has.
+function setUpExtras() {
+  const x = session.extras = session.core.extras(), paks = session.core.hasPaks();
+  $('extras').hidden = !paks && !Object.values(x).some(Boolean);
+  $('extras').querySelector('summary').textContent = paks ? 'Controller Paks and rumble'
+    : 'Cartridge extras';
+  $('extras-pak').hidden = !paks;
+  $('extras-tilt').hidden = !x.tilt && !x.gyro;
+  $('extras-rumble').hidden = !x.rumble;
+  $('extras-light').hidden = !x.light;
+  $('extras-camera').hidden = !x.camera;
+  $('tilt-note').textContent = x.gyro
+    ? 'This cartridge feels being turned like a steering wheel. Turn it with J and L or a ' +
+      'controller\'s right stick.'
+    : 'This cartridge feels how it is held. Tilt it with I, J, K and L or a controller\'s right ' +
+      'stick.';
+  if (x.light) session.core.setLight(settings.light);
+  if (!x.camera) camera.stop();
+  mouseTilt.seen = mouseTilt.x;
+  showCamera();
+}
+
+// What is in the Nintendo 64's controllers: one Pak each, the user's choice
+// for this game. A Controller Pak (which some games save to) goes only in
+// the first. Left to itself, that one gets a Rumble Pak where the cartridge
+// saves by itself, else the Controller Pak; the others a Rumble Pak. They
+// are plugged in while the browser shows a controller for them.
+const PAK_BYTES = 0x8000;
+const KEPT_NOTE = 'It uses the save kept in this browser, and the Nintendo 64 game can change it.';
+const PAKS = { pak: ['Controller Pak', 2], rumble: ['Rumble Pak', 3],
+  transfer: ['Transfer Pak', 4] };
+const pakKey = port => session.gameKey + (port ? `#${port + 1}` : '');
+// One row for each controller: which Pak, and the Transfer Pak's game.
+const pakRows = [0, 1, 2, 3].map(port => {
+  const make = (tag, props, ...inside) => {
+    const el = Object.assign(document.createElement(tag), props);
+    el.append(...inside);
+    return el;
+  };
+  const id = port ? `n64-pak-${port + 1}` : 'n64-pak';
+  const select = make('select', { id }, new Option('Automatic', 'auto'),
+    ...Object.entries(PAKS).filter(([k]) => k !== 'pak' || !port)
+      .map(([k, [name]]) => new Option(name, k)));
+  const pick = make('button', { textContent: 'From the library…' });
+  const file = make('input', { type: 'file', accept: '.gb,.gbc,.cgb,.zip', hidden: true });
+  const out = make('button', { textContent: 'Take out' });
+  const note = make('p', { className: 'hint' });
+  const slot = make('div', { className: 'gb-slot', hidden: true }, note,
+    make('div', { className: 'row buttons' }, pick,
+      make('label', { className: 'button' }, 'Open a file…', file), out));
+  const box = make('div', { className: 'pak-row' },
+      make('div', { className: 'row' },
+        make('label', { htmlFor: id, textContent: `Controller ${port + 1}` }), select),
+      slot);
+  $('pak-rows').append(box);
+  select.onchange = () => choosePak(port, select.value).catch(fail);
+  pick.onclick = () => pickGbGame(port);
+  file.onchange = () => {
+    const f = file.files[0];
+    file.value = '';
+    if (f) chooseGbGame(port, f, null);
+  };
+  out.onclick = async () => {
+    const s = session;
+    if (!s || !await removeCart(port)) return;
+    delete settings.n64GbGames[pakKey(port)];
+    persist();
+    applyPaks();
+    status(`Controller ${port + 1}'s Transfer Pak is empty.`, 'ok');
+  };
+  return { box, select, slot, note, out };
+});
+
+// The Pak in a controller: the user's choice, or the automatic one.
+function pakOf(port) {
+  const choice = settings.n64Paks[pakKey(port)];
+  if (choice in PAKS && (choice !== 'pak' || !port)) return choice;
+  return port || session.core.saveRamSize() > PAK_BYTES ? 'rumble' : 'pak';
+}
+// Puts the Paks in the core, and shows them in the rows.
+function applyPaks() {
+  if (!session) return;
+  const { core } = session, pads = input.pads();
+  if (core.hasPaks()) pakRows.forEach((row, port) => {
+    const here = !port || !!pads[port], pak = pakOf(port),
+        cart = session.carts[port], wanted = settings.n64GbGames[pakKey(port)];
+    core.setAccessory(port, here ? PAKS[pak][1] : 0);
+    row.box.hidden = !here;
+    row.select.value = settings.n64Paks[pakKey(port)] ?? 'auto';
+    row.select.options[0].textContent =
+      `Automatic (${port || core.saveRamSize() > PAK_BYTES ? 'Rumble' : 'Controller'} Pak)`;
+    row.slot.hidden = pak !== 'transfer';
+    row.out.hidden = !cart && !wanted;
+    row.note.textContent = cart ? `${cart.name}. ${cart.size ? KEPT_NOTE : 'It has no save.'}`
+      : wanted ? `${wanted.name} couldn't be read this time. Choose it again.`
+      : 'Choose the Game Boy game to put in it.';
+  });
+  setUpExtras();
+}
+// The user picked a Pak. A game in a Transfer Pak is taken out first.
+async function choosePak(port, v) {
+  const s = session;
+  if (!s) return;
+  if (v !== 'transfer' && s.carts[port] && !await removeCart(port)) { applyPaks(); return; }
+  if (s !== session) return;
+  if (v === 'auto') delete settings.n64Paks[pakKey(port)]; else settings.n64Paks[pakKey(port)] = v;
+  persist();
+  if (pakOf(port) !== 'rumble') rumble[port].stop(input.pads()[port]);
+  if (v === 'transfer') await restoreCart(port);
+  if (s !== session) return;
+  applyPaks();
+  status(`${PAKS[pakOf(port)][0]} in ${port ? `controller ${port + 1}` : 'the controller'}.`, 'ok');
+}
+
+// ---- Game Boy cartridges in the Transfer Paks ----
+// session.carts[port]: the game in it, with the save this browser keeps for
+// it. That save is the same record the Game Boy player uses, so what a
+// Nintendo 64 game writes is there when the Game Boy game is next opened.
+// settings.n64GbGames remembers where the game was, to read it again.
+
+// Puts a game file in. Throws, leaving the pak empty, if anything is wrong:
+// above all if its save can't be read or doesn't fit, as it would then be
+// overwritten.
+async function insertCart(port, file) {
+  const s = session, game = await readGameFile(file);
+  if (game.system.id !== 'gb')
+    throw new Error(`${game.name} isn't a Game Boy game. The Transfer Pak takes Game Boy and ` +
+      `Game Boy Color games.`);
+  const key = `gb:${await hashBytes(game.bytes)}`;
+  if (s !== session) return;
+  const other = s.carts.findIndex((c, i) => c?.key === key && i !== port);
+  if (other >= 0)
+    throw new Error(`${game.name} is already in controller ${other + 1}'s Transfer Pak.`);
+  if (!await removeCart(port)) return;
+  const rec = await saves.get(key);
+  if (s !== session) return;
+  try {
+    s.core.setGbCart(port, game.bytes);
+    const size = s.core.gbCartSaveSize(port);
+    if (size && rec?.bytes) s.core.setGbCartSave(port, fitSave(rec.bytes, size).bytes);
+    s.carts[port] = { port, key, size, name: game.name, saveName: rec?.name ?? game.name,
+        lastSave: s.core.gbCartSave(port), clockAt: rec?.updated ?? Date.now(),
+        saveFailed: false };
+  } catch (err) { s.core.setGbCart(port, null); throw err; }
+  runCartClocks(s);
+}
+// Takes the game out once its save is stored. Returns false if it stays.
+async function removeCart(port) {
+  const s = session, cart = s?.carts[port];
+  if (!cart) return true;
+  await flushSave(false);
+  if (s !== session) return false;
+  if (cart.saveFailed) {
+    if (!confirm(`The save for ${cart.name} could not be stored in this browser.\n\nOK downloads ` +
+      `it as a file, then takes the game out. Cancel leaves it in.`)) return false;
+    exportCartSave(cart);
+  }
+  s.core.setGbCart(port, null);
+  s.carts[port] = null;
+  showSaveWarning();
+  return true;
+}
+function exportCartSave(cart) {
+  download(session.core.gbCartSave(cart.port), `${cart.name.replace(/\.[^.]+$/, '')}.sav`);
+}
+
+// Puts back the game chosen before, where the library can read it without
+// asking. Returns a note for the user if it couldn't.
+async function restoreCart(port) {
+  const s = session, wanted = settings.n64GbGames[pakKey(port)];
+  if (s.carts[port] || !wanted || pakOf(port) !== 'transfer') return '';
+  try {
+    const file = await quietLibraryFile(wanted);
+    if (s !== session) return '';
+    if (file) { await insertCart(port, file); return ''; }
+  } catch (err) { return `The Transfer Pak is empty: ${err.message} `; }
+  return `The Transfer Pak is empty: ${wanted.name} couldn't be read. Choose it again. `;
+}
+// Finds that game in the library: in the folder and place it was, else any of
+// the same name.
+async function quietLibraryFile(wanted) {
+  const all = lib.folders.flatMap(f =>
+      f.games.filter(g => g.name === wanted.name)
+      .map(g => ({ folder: f, path: g.path })));
+  all.sort((a, b) => (b.folder.id === wanted.folder && b.path === wanted.path) -
+      (a.folder.id === wanted.folder && a.path === wanted.path));
+  for (const { folder, path } of all) {
+    try {
+      if (!folder.handle) {
+        const f = lib.files.get(folder.id)?.get(path);
+        if (f) return f;
+        continue;
+      }
+      let state = await folder.handle.queryPermission?.({ mode: 'read' }) ?? 'granted';
+      if (state === 'prompt') state = await folder.handle.requestPermission({ mode: 'read' });
+      if (state === 'granted') return await fileFromHandle(folder.handle, path);
+    } catch { /* not there, or not allowed now: try the next */ }
+  }
+  return null;
+}
+// Puts in the game the user chose, and remembers it for this N64 game. `from`
+// is its entry in the library, if it came from there.
+async function chooseGbGame(port, file, from) {
+  const s = session;
+  if (!s) return;
+  try {
+    await insertCart(port, file);
+    if (s !== session || !s.carts[port]) return;
+    settings.n64GbGames[pakKey(port)] = { name: file.name,
+        folder: from?.folder.id ?? '', path: from?.path ?? '' };
+    persist();
+    status(`${s.carts[port].name} is in controller ${port + 1}'s Transfer Pak. Most games look ` +
+      `for it when they start: use Power cycle if this one doesn't see it.`, 'ok');
+  } catch (err) { fail(err); }
+  if (s === session) applyPaks();
+}
+// Opens the library to choose it from.
+function pickGbGame(port) {
+  if (!session) return;
+  lib.pick = { port, title: `Choose the Game Boy game for controller ${port + 1}'s Transfer Pak.` };
+  showLibrary(true);
+}
+// Their clocks run by the computer's, whole seconds at a time.
+function runCartClocks(s) {
+  for (const cart of s.carts) {
+    const gap = cart ? Math.floor((Date.now() - cart.clockAt) / 1000) : 0;
+    if (gap < 1) continue;
+    s.core.advanceGbCart(cart.port, gap);
+    cart.clockAt += gap * 1000;
+  }
+}
+
+// Gives the core what its sensors and camera see, before each frame.
+function beforeFrame() {
+  const { core, extras } = session;
+  if (extras.tilt || extras.gyro) {
+    const t = readTilt(input.freeKeys(), input.pads(),
+      settings.tiltMouse && !extras.gyro ? mouseTilt : null);
+    let spin = t.x;
+    // The mouse is where the wheel is turned to, so how
+    // far it moved is the turn.
+    if (extras.gyro && !spin && settings.tiltMouse) spin = (mouseTilt.x - mouseTilt.seen) * 8;
+    mouseTilt.seen = mouseTilt.x;
+    // About 45 degrees at the furthest.
+    core.setTilt(-t.x * 720, -t.y * 720, Math.max(-1, Math.min(1, spin)) * 700);
+  }
+  if (extras.camera) camera.fill(core.cameraPixels(), 128, 112);
+}
+
+// Says what the Game Boy Camera sees now.
+function showCamera() {
+  $('camera-note').textContent = { webcam: 'The game sees your webcam.',
+    picture: 'The game sees your picture.' }[camera.kind]
+      ?? 'The game sees black until you give it something.';
+  $('camera-stop').hidden = !camera.kind;
+}
+$('camera-file').onchange = async ev => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (!f) return;
+  try { await camera.usePicture(f); } catch (err) { fail(err); }
+  showCamera();
+};
+$('camera-webcam').onclick = async () => {
+  try { await camera.useWebcam(); } catch (err) { fail(err); }
+  if (!session?.extras.camera) camera.stop();
+  showCamera();
+};
+$('camera-stop').onclick = () => { camera.stop(); showCamera(); };
+
+screenEl.addEventListener('pointermove', aimAt);
+screenEl.addEventListener('pointerleave', () => { aim.x = aim.y = -1; aim.buttons = 0; });
+screenEl.addEventListener('pointerdown', ev => {
+  if (!session?.scope) return;
+  aimAt(ev);
+  // Fire 1, Cursor 2, Pause 8.
+  aim.buttons |= ev.button === 2 ? 2 : ev.button === 1 || ev.shiftKey ? 8 : 1;
+  screenEl.setPointerCapture?.(ev.pointerId);
+  ev.preventDefault();
+});
+screenEl.addEventListener('pointerup', ev => {
+  if (!session?.scope) return;
+  aim.buttons &= ~(ev.button === 2 ? 2 : ev.button === 1 ? 8 : 1 | 8);
+});
+screenEl.addEventListener('contextmenu', ev => { if (session?.scope) ev.preventDefault(); });
+
+// ----------------------------------------------------- the page itself
+// Clicks and keys that may start the sound.
+// Every one is listened to, not only the first: the browser may not count the
+// first, or may stop the sound later.
+for (const type of ['pointerdown', 'pointerup', 'keydown'])
+  window.addEventListener(type, startAudio, { capture: true });
+
+// Pause while the tab is hidden; resume when it returns.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    flushSave(false);
+    if (session && !paused) { autoPaused = true; setPaused(true); }
+  } else if (autoPaused) {
+    autoPaused = false;
+    setPaused(false);
+  }
+});
+
+// Drag and drop a game onto the screen.
+const stage = $('stage');
+stage.addEventListener('dragover', ev => { ev.preventDefault(); stage.classList.add('dragging'); });
+stage.addEventListener('dragleave', () => stage.classList.remove('dragging'));
+stage.addEventListener('drop', ev => {
+  ev.preventDefault();
+  stage.classList.remove('dragging');
+  // A folder goes into the library (entries must be taken during the event).
+  // Chrome and Edge also give a handle, which they can keep for later visits.
+  const dirs = [...(ev.dataTransfer.items || [])].map(it => ({ entry: it.webkitGetAsEntry?.(),
+      handle: it.getAsFileSystemHandle?.().catch(() => null) }))
+    .filter(d => d.entry?.isDirectory);
+  if (dirs.length) { addDroppedFolders(dirs); return; }
+  const f = ev.dataTransfer.files[0];
+  if (f) openFile(f);
+});
+
+// A drop that misses both places does nothing: otherwise the browser would
+// leave the player to open the file. Text dragged into a field still works.
+const dragsFiles = ev => ev.dataTransfer?.types.includes('Files');
+window.addEventListener('dragover', ev => {
+  if (!ev.defaultPrevented && dragsFiles(ev)) {
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = 'none';
+  }
+});
+window.addEventListener('drop', ev => { if (dragsFiles(ev)) ev.preventDefault(); });
+
+window.addEventListener('resize', () => video.redraw());
+
+// ------------------------------------------------------------ library
+// Folders the user adds (see library.js). lib.files: folder id -> Map of
+// path -> File, for folders picked with the file input in this visit.
+// pick: { port, title } while choosing a Transfer Pak's game; pausedGame: the
+// library paused the game, so closing it lets the game go on.
+const lib = { folders: [], files: new Map(), kind: 'all', shown: 0, list: [], pausedGame: false,
+  pick: null };
+const LIB_PAGE = 300;
+const KIND_SHORT = { nes: 'NES', gb: 'GB', gbc: 'GBC', gba: 'GBA', snes: 'SNES', n64: 'N64' };
+const canPickFolder = typeof window.showDirectoryPicker === 'function';
+$('lib-add').hidden = !canPickFolder;
+$('lib-add-label').hidden = canPickFolder;
+
+// Opens or closes the library. The game pauses while it is open.
+function showLibrary(on) {
+  if (!on) lib.pick = null;
+  $('library').hidden = !on;
+  $('library-toggle').setAttribute('aria-pressed', String(on));
+  $('library-toggle').classList.toggle('active', on);
+  if (on && session && !paused) { lib.pausedGame = true; setPaused(true); }
+  if (!on && lib.pausedGame) { lib.pausedGame = false; if (session) setPaused(false); }
+  if (on) renderLibrary();
+}
+$('library-toggle').onclick = () => { lib.pick = null; showLibrary($('library').hidden); };
+$('lib-close').onclick = () => showLibrary(false);
+$('lib-search').oninput = () => renderGames();
+
+// Loads the library, leaving out folders this browser can no longer use:
+// it gave no lasting access (then the files went with the last visit), it
+// refuses to read the folder now, or the folder is gone. One it can still
+// ask the user about stays. Returns the names left out.
+async function loadLibrary() {
+  const gone = [];
+  try {
+    for (const f of (await library.all()) || []) {
+      if (lib.folders.some(x => x.id === f.id)) continue;      // added while this ran
+      if (await folderUsable(f)) lib.folders.push(f);
+      else { await library.delete(f.id); gone.push(f.name); }
+    }
+  } catch (err) { fail(err); }
+  lib.folders.sort((a, b) => a.name.localeCompare(b.name));
+  if (!session && lib.folders.some(f => f.games.length)) showLibrary(true);
+  return gone;
+}
+
+// Whether a stored folder can still be read, or at least be asked for.
+async function folderUsable({ handle }) {
+  if (!handle) return false;
+  try {
+    const state = await handle.queryPermission?.({ mode: 'read' });
+    if (state === 'denied') return false;
+    if (state === 'prompt') return typeof handle.requestPermission === 'function';
+    for await (const _ of handle.entries()) break;
+    return true;
+  } catch { return false; }
+}
+
+// Scans a folder and stores it, replacing an earlier copy of the same folder.
+async function addFolder({ name, handle, items, files }) {
+  const same = lib.folders.find(f => handle && f.handle ? false :
+      f.name === name && !f.handle === !handle);
+  let old = same;
+  if (handle) for (const f of lib.folders)
+    if (f.handle && await f.handle.isSameEntry(handle).catch(() => false))
+      old = f;
+  const id = old?.id || `f${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  $('lib-note').textContent = `Looking through ${name}…`;
+  let last = 0;
+  const games = await scan(items, (done, total) => {
+    const now = performance.now();
+    if (now - last > 150 || done === total) {
+      last = now;
+      $('lib-note').textContent = `Looking through ${name}: ${done} of ${total} files…`;
+    }
+  });
+  const record = { id, name, handle: handle || null, games, scanned: Date.now() };
+  await library.put(record);
+  if (files) lib.files.set(id, files);
+  lib.folders = lib.folders.filter(f => f.id !== id).concat(record)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  status(`${name}: ${games.length} game${games.length === 1 ? '' : 's'} ` +
+    `found${old ? ' (looked through again)' : ''}.`, 'ok');
+  renderLibrary();
+}
+
+// Makes sure a folder can be read, asking the user if the browser needs it.
+// A folder that can't be used any more is taken out of the library; one
+// whose question was only dismissed stays.
+async function readable(f) {
+  let state = 'denied';
+  try {
+    state = await f.handle.queryPermission?.({ mode: 'read' }) ?? 'granted';
+    if (state === 'prompt') state = await f.handle.requestPermission({ mode: 'read' });
+  } catch { state = 'denied'; }
+  if (state === 'prompt') {
+    status(`The browser wasn't allowed to read ${f.name}.`, 'error');
+    return false;
+  }
+  if (state === 'granted' && await folderUsable(f)) return true;
+  await removeFolder(f);
+  status(`${f.name} can't be read any more, so it was taken out of the library. Add it again to ` +
+    `play its games.`, 'error');
+  return false;
+}
+
+$('lib-add').onclick = async () => {
+  let handle;
+  try { handle = await window.showDirectoryPicker({ id: 'library', mode: 'read' }); }
+  catch (err) { if (err.name !== 'AbortError') fail(err); return; }
+  try { await addFolder({ name: handle.name, handle, items: await listHandle(handle) }); }
+  catch (err) { fail(err); renderLibrary(); }
+};
+$('lib-add-input').addEventListener('change', async ev => {
+  const all = [...(ev.target.files || [])];
+  ev.target.value = '';
+  if (!all.length) return;
+  const name = (all[0].webkitRelativePath || '').split('/')[0] || 'Chosen files';
+  const items = listPicked(all);
+  try { await addFolder({ name, items, files: new Map(items.map(it => [it.path, it.file])) }); }
+  catch (err) { fail(err); renderLibrary(); }
+});
+
+// Adds folders dropped on the page, with their handles where there are any.
+async function addDroppedFolders(dirs) {
+  showLibrary(true);
+  for (const { entry: dir, handle: asked } of dirs) {
+    try {
+      $('lib-note').textContent = `Reading ${dir.name}…`;
+      const handle = await asked;
+      if (handle?.kind === 'directory') {
+        await addFolder({ name: handle.name, handle, items: await listHandle(handle) });
+        continue;
+      }
+      const items = await listEntry(dir);
+      await addFolder({ name: dir.name, items,
+        files: new Map(items.map(it => [it.path, it.file])) });
+    } catch (err) { fail(err); renderLibrary(); }
+  }
+}
+
+// Looks through a library folder again, for games added or removed since.
+async function rescanFolder(f) {
+  try {
+    if (!await readable(f)) return;
+    await addFolder({ name: f.name, handle: f.handle, items: await listHandle(f.handle) });
+  } catch (err) { fail(err); renderLibrary(); }
+}
+
+// Forgets a library folder. The games on disk are left alone.
+async function removeFolder(f) {
+  try { await library.delete(f.id); } catch (err) { fail(err); return; }
+  lib.folders = lib.folders.filter(x => x !== f);
+  lib.files.delete(f.id);
+  status(`${f.name} removed from the library. Its files are untouched.`, 'ok');
+  renderLibrary();
+}
+
+// The library: its folders, a button for each kind of game, and the list.
+function renderLibrary() {
+  const box = $('lib-folders');
+  box.replaceChildren();
+  for (const f of lib.folders) {
+    const chip = document.createElement('div');
+    chip.className = 'lib-folder';
+    const label = document.createElement('span');
+    label.textContent = f.name;
+    const count = document.createElement('span');
+    count.className = 'hint';
+    count.textContent = `${f.games.length} game${f.games.length === 1 ? '' : 's'}`;
+    chip.append(label, count);
+    if (f.handle) {
+      const again = document.createElement('button');
+      again.textContent = 'Rescan';
+      again.title = `Look through ${f.name} again for added or removed games`;
+      again.onclick = () => rescanFolder(f);
+      chip.append(again);
+    }
+    const rm = document.createElement('button');
+    rm.textContent = 'Remove';
+    rm.title = `Take ${f.name} out of the library (its files are untouched)`;
+    rm.onclick = () => removeFolder(f);
+    chip.append(rm);
+    box.append(chip);
+  }
+  const all = lib.folders.flatMap(f => f.games.map(g => ({ ...g, folder: f })))
+      .filter(g => !lib.pick || g.kind === 'gb' || g.kind === 'gbc');
+  if (!all.some(g => g.kind === lib.kind)) lib.kind = 'all';
+  $('lib-pick').hidden = !lib.pick;
+  $('lib-pick').textContent = lib.pick?.title ?? '';
+  const kinds = $('lib-kinds');
+  kinds.replaceChildren();
+  const tab = (id, name, n) => {
+    const b = document.createElement('button');
+    b.textContent = `${name} (${n})`;
+    b.setAttribute('aria-pressed', String(lib.kind === id));
+    b.onclick = () => { lib.kind = id; renderLibrary(); };
+    kinds.append(b);
+  };
+  if (all.length) {
+    tab('all', 'All', all.length);
+    for (const k of KINDS) {
+      const n = all.filter(g => g.kind === k.id).length;
+      if (n) tab(k.id, k.name, n);
+    }
+  }
+  lib.all = all;
+  renderGames();
+}
+
+// The games of the chosen kind that have every word of the search.
+function renderGames() {
+  const q = $('lib-search').value.trim().toLowerCase();
+  const words = q ? q.split(/\s+/) : [];
+  lib.list = lib.all.filter(g => (lib.kind === 'all' || g.kind === lib.kind) &&
+    words.every(w => g.name.toLowerCase().includes(w)));
+  if (lib.folders.length > 1)
+    lib.list.sort((a, b) => a.name.localeCompare(b.name, undefined,
+      { sensitivity: 'base', numeric: true }));
+  $('lib-list').replaceChildren();
+  lib.shown = 0;
+  moreGames();
+  const note = $('lib-note');
+  if (!lib.folders.length)
+    note.textContent = 'Add a folder of games, or drag one here from your files: it is looked ' +
+      'through with its subfolders, and NES, Game Boy, Game Boy Color, Game Boy Advance, Super ' +
+      'Nintendo and Nintendo 64 games are listed (in ZIP files too). Other files are left out. ' +
+      'Games stay where they are and are read only when played.' +
+    (canPickFolder ? '' : ' This browser can\'t keep access to a folder, so add it again each ' +
+      'time you open the player.');
+  else if (!lib.all.length)
+    note.textContent = lib.pick ? 'No Game Boy games in the library folders. Close this and use ' +
+      'Open a file.' : 'No games found in the library folders.';
+  else note.textContent = lib.list.length ? '' : 'No games match.';
+}
+
+// Adds the next LIB_PAGE games to the list, as the user scrolls down.
+function moreGames() {
+  const ul = $('lib-list');
+  const end = Math.min(lib.list.length, lib.shown + LIB_PAGE);
+  for (let i = lib.shown; i < end; i++) {
+    const g = lib.list[i], { title, tags } = splitName(g.name);
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.title = `${g.folder.name}/${g.path}`;
+    const t = document.createElement('span');
+    t.className = 't'; t.textContent = title;
+    const tg = document.createElement('span');
+    tg.className = 'tags'; tg.textContent = tags;
+    const k = document.createElement('span');
+    k.className = `kind kind-${g.kind}`; k.textContent = KIND_SHORT[g.kind];
+    b.append(t, tg, k);
+    b.onclick = () => playFromLibrary(g);
+    li.append(b);
+    ul.append(li);
+  }
+  lib.shown = end;
+}
+$('lib-list').addEventListener('scroll', ev => {
+  const el = ev.target;
+  if (lib.shown < lib.list.length && el.scrollTop + el.clientHeight > el.scrollHeight - 400)
+    moreGames();
+});
+
+// Reads a game from its folder and starts it, or puts it in a Transfer Pak.
+async function playFromLibrary(g) {
+  let file;
+  try {
+    const f = g.folder;
+    if (f.handle) {
+      if (!await readable(f)) return;
+      file = await fileFromHandle(f.handle, g.path);
+    } else file = lib.files.get(f.id).get(g.path);
+  } catch (err) {
+    status(`${g.name} couldn't be read: it may have been moved or deleted. Rescan the folder.`,
+      'error');
+    return;
+  }
+  if (lib.pick) {
+    const { port } = lib.pick;
+    showLibrary(false);
+    await chooseGbGame(port, file, g);
+    return;
+  }
+  await openFile(file);       // hides the library once the game starts
+}
+
+// ---- start ----
+
+initSettingsUi();
+renderBios();
+renderControls();
+refreshSlots();
+updateUi();
+// What was kept from earlier visits is tested once at the start, and what
+// can't be used any more is cleared.
+const biosReady = checkBiosFiles();
+Promise.all([biosReady, loadLibrary()]).then(([badBios, badFolders]) => {
+  const notes = [];
+  try {
+    const note = sessionStorage.getItem(NOTE_KEY);
+    if (note) { notes.push(note); sessionStorage.removeItem(NOTE_KEY); }
+  } catch { /* storage unavailable */ }
+  if (badFolders.length)
+    notes.push(`Taken out of the library, because this browser can't read ` +
+      `${badFolders.length === 1 ? 'it' : 'them'} any more: ${badFolders.join(', ')}. Add ` +
+      `${badFolders.length === 1 ? 'the folder' : 'the folders'} again to play; your saves are ` +
+      `kept.`);
+  if (badBios.length)
+    notes.push(`BIOS files removed, because they no longer work: ${badBios.join(', ')}. Add them ` +
+      `again to use them.`);
+  if (notes.length) status(notes.join(' '), badFolders.length || badBios.length ? 'info' : 'ok');
+});

@@ -1,0 +1,13 @@
+version 2
+[MACH]
+44
+u4 0 frame
+s4 4 box_x
+s4 8 box_y
+u4 12 rom_sum
+u4 16 bios_sum
+u4 20 tone_phase
+u4 24 noise_phase
+u4 28 noise_lfsr
+u4*2 32 input
+u4 40 prev_input0

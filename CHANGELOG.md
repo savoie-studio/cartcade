@@ -1,0 +1,25 @@
+# What's new
+
+## 1.0 (25 December 2026)
+
+The first public version.
+
+**Plays** NES, Game Boy, Game Boy Color, Super Game Boy, Game Boy Advance and Super Nintendo games, and Nintendo 64 games on trial, from one page that works offline.
+
+**Cartridges and extras**
+- NES: about 50 kinds of cartridge board, and the sound chips of the VRC6, VRC7, Namco 163, MMC5 and Sunsoft 5B.
+- Game Boy: the chips of licensed cartridges, with tilt, rumble, clocks and the Game Boy Camera, and Super Game Boy colors, borders and extra controllers.
+- Game Boy Advance: tilt, twist, rumble and sunlight sensors, and clocks. No BIOS file is needed.
+- Super Nintendo: Super FX, SA-1, S-DD1, SPC7110, DSP-1, Cx4 and OBC1 games, and the Super Scope, aimed with the mouse. DSP-2 to 4 and the ST010, ST011 and ST018 run with your own chip files.
+- Nintendo 64: analog stick, four controllers, and a Controller Pak, Rumble Pak or Transfer Pak in each.
+
+**The player**
+- A library of game folders, with games recognized by their contents.
+- Save states that stay good when a core changes, and in-game saves you can export.
+- Cheat codes for every system, a value search, and cheat import and export.
+- Backup of everything in one ZIP, and restore.
+- Controller mapping for each controller and system, and quicker controls that show a press one or two pictures sooner.
+- Picture presets, one choice for TV consoles and one for handhelds: sharp pixels, scanlines, CRT, TV cable, LCD grid, LCD colors and screen ghosting.
+- CPU overclock, fast forward, smooth motion, sound filters, and shortcuts.
+
+Known limits are in [README.md](README.md) and in each core's README. What each system is tested against is in [docs/PASS_LISTS.md](docs/PASS_LISTS.md).

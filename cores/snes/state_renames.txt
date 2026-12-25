@@ -1,0 +1,9 @@
+# Values in save states that have a new name since: old new
+fx.pix[0].offset fx.row[0].place
+fx.pix[0].bitpend fx.row[0].drawn
+fx.pix[0].data fx.row[0].color
+fx.pix[0].pad fx.row[0].pad
+fx.pix[1].offset fx.row[1].place
+fx.pix[1].bitpend fx.row[1].drawn
+fx.pix[1].data fx.row[1].color
+fx.pix[1].pad fx.row[1].pad

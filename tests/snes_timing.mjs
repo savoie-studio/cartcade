@@ -1,0 +1,120 @@
+// snes_timing.mjs — checks some of the SNES core's timing with a small
+// cartridge built here, so no game or test ROM is needed.
+//
+//   - The multiply/divide unit works one bit per CPU cycle: results read too
+//     early show the unfinished work.
+//   - DMA takes 8 master cycles a byte.
+//   - HDMA stops the CPU for about 18 cycles a line, plus 8 for each channel
+//     and 8 for each byte.
+//
+// Usage: node tests/snes_timing.mjs [core.wasm]
+import { setFlagsFromString } from 'node:v8';
+setFlagsFromString('--no-concurrent-sparkplug');
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const module = new WebAssembly.Module(readFileSync(process.argv[2] ||
+  fileURLToPath(new URL('../player/cores/snes.wasm', import.meta.url))));
+let failures = 0;
+const check = (ok, what, saw) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${ok ? '' : ': ' + saw}`);
+  if (!ok) failures++;
+};
+
+// Pieces of 65C816 code. `keep` puts A in battery RAM, where the checks read
+// it.
+const lda = v => [0xA9, v], sta = a => [0x8D, a & 0xFF, a >> 8],
+  get = a => [0xAD, a & 0xFF, a >> 8];
+const keep = n => [0x8F, n & 0xFF, n >> 8, 0x70];                 // sta $70:n, battery RAM
+const poke = (a, v) => [...lda(v), ...sta(a)];
+const nops = n => Array(n).fill(0xEA);
+
+/** Runs 65C816 code (native mode, 8-bit registers) and returns battery RAM. */
+function run(code, { frames = 6, data = [] } = {}) {
+  const rom = new Uint8Array(0x8000);
+  rom.set([0x78, 0x18, 0xFB, 0xC2, 0x30, 0xA2, 0xFF, 0x1F, 0x9A, 0xE2, 0x30, ...poke(0x2100, 0x8F),
+    ...code, 0x80, 0xFE]);
+  rom.set(data, 0x7000);                                          // at $00:F000
+  rom.set([...'MULTI_EMU TIMING TEST'].map(c => c.charCodeAt(0)), 0x7FC0);
+  rom.set([0x20, 0x02, 0x05, 0x01, 0x01], 0x7FD5);
+  rom.set([0x00, 0x80], 0x7FFC);
+  const sum = rom.reduce((a, b) => a + b, 0x1FE);
+  rom.set([~sum & 0xFF, ~sum >> 8 & 0xFF, sum & 0xFF, sum >> 8 & 0xFF], 0x7FDC);
+  const e = new WebAssembly.Instance(module, {}).exports;
+  e._initialize?.();
+  new Uint8Array(e.memory.buffer, e.emu_rom_buffer(rom.length), rom.length).set(rom);
+  if (e.emu_load_rom(rom.length) !== 0) throw new Error('the core refused a test cartridge');
+  for (let i = 0; i < frames; i++) e.emu_run_frame();
+  return new Uint8Array(e.memory.buffer, e.emu_save_ram(), 2048).slice();
+}
+
+// Multiply and divide: the store's own cycle, the NOPs (2 each) and the
+// load's three fetches pass before the result is read.
+for (const [a, b] of [[0xFF, 0xFF], [0xB7, 0x5D]]) {
+  for (let n = 0; n < 4; n++) {
+    const s = run([...poke(0x4202, a), ...poke(0x4203, b), ...nops(n), 0xC2, 0x20, ...get(0x4216),
+      ...keep(0)]);
+    // REP: 3 cycles
+    const steps = Math.min(8, 1 + 2 * n + 3 + 3), after = k => b * (a & (1 << k) - 1);
+    // the high byte is read a cycle later
+    const want = after(steps) & 0xFF | after(steps + 1) & 0xFF00;
+    check((s[0] | s[1] << 8) === want, `${a} x ${b} read after ${steps} cycles is ${want}`,
+      s[0] | s[1] << 8);
+  }
+}
+for (const [a, b] of [[50000, 7], [12345, 0]]) {
+  for (const n of [2, 4, 5]) {
+    const s = run([...poke(0x4204, a & 0xFF), ...poke(0x4205, a >> 8), ...poke(0x4206, b),
+      ...nops(n), 0xC2, 0x20, ...get(0x4216), ...keep(0), ...get(0x4214), ...keep(2)]);
+    const steps = Math.min(16, 1 + 2 * n + 3 + 3),
+      after = k => b ? a % (b * 2 ** (16 - Math.min(16, k))) : a;
+    const left = after(steps) & 0xFF | after(steps + 1) & 0xFF00;
+    check((s[0] | s[1] << 8) === left, `${a} / ${b} after ${steps} cycles leaves ${left}`,
+      s[0] | s[1] << 8);
+    if (n === 5)
+      check((s[2] | s[3] << 8) === (b ? a / b | 0 : 0xFFFF), `${a} / ${b} is right in the end`,
+      s[2] | s[3] << 8);
+  }
+}
+
+// DMA: the beam's dot before and after one of n bytes (to $2104, screen off).
+const dot = n => [...get(0x2137), ...get(0x213F), ...get(0x213C), ...keep(n), ...get(0x213C), 0x29,
+  0x01, ...keep(n + 1)];
+// How many dots a DMA of n bytes takes, with the code around it.
+const dma = n => {
+  const s = run([
+    // a new line
+    0xAD, 0x12, 0x42, 0x29, 0x40, 0xF0, 0xF9, 0xAD, 0x12, 0x42, 0x29, 0x40, 0xD0, 0xF9,
+    ...poke(0x4300, 0x00), ...poke(0x4301, 0x04), ...poke(0x4302, 0x00), ...poke(0x4303, 0xF0),
+    ...poke(0x4304, 0x00),
+    ...poke(0x4305, n), ...poke(0x4306, 0), ...dot(0), ...poke(0x420B, 1), ...dot(2)]);
+  return (s[2] | s[3] << 8) - (s[0] | s[1] << 8);
+};
+const [d1, d2] = [dma(1), dma(33)];
+check(Math.abs(d2 - d1 - 64) <= 2, '32 more bytes of DMA take 64 dots (256 master cycles)',
+  d2 - d1);
+
+// HDMA: how many turns of a counting loop fit between two V-Blanks.
+const VBL = [0xAD, 0x12, 0x42, 0x30, 0xFB, 0xAD, 0x12, 0x42, 0x10, 0xFB];
+const turns = channels => {
+  const set = [];
+  for (let c = 0; c < channels; c++)
+    for (const [r, v] of [[0, 0], [1, 4], [2, 0], [3, 0xF0], [4, 0]])
+    set.push(...poke(0x4300 + c * 16 + r, v));
+  const s = run([...set, ...VBL, ...poke(0x420C, (1 << channels) - 1), ...VBL,
+    // rep #$10; ldx #0; leave V-Blank
+    0xC2, 0x10, 0xA2, 0x00, 0x00, 0xAD, 0x12, 0x42, 0x30, 0xFB,
+    0xE8, 0xAD, 0x12, 0x42, 0x10, 0xFA, 0x8A, ...keep(0), 0xEB, 0x8A,    // inx; lda $4212; bpl; txa
+    0xC2, 0x20, 0x8A, ...keep(2)],
+      { frames: 10, data: [0xFF, ...Array(127).fill(0), 0xFF, ...Array(127).fill(0), 0] });
+  return s[2] | s[3] << 8;
+};
+// master cycles a turn: INX, LDA, BPL
+const TURN = 14 + 30 + 22, [none, one, three] = [turns(0), turns(1), turns(3)];
+const cost = n => (none - n) * TURN / 224;
+check(Math.abs(cost(one) - 34) <= 3, 'one HDMA channel of 1 byte costs about 34 cycles a line',
+  cost(one).toFixed(1));
+check(Math.abs(cost(three) - 66) <= 3, 'three cost about 66', cost(three).toFixed(1));
+
+console.log(failures ? `${failures} check(s) failed` : 'All SNES timing checks passed');
+process.exit(failures ? 1 : 0);

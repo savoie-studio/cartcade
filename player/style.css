@@ -1,0 +1,386 @@
+/*
+ * style.css: how the player looks. The parts come in the order of index.html:
+ * the page and its buttons, the picture and what lies over it, the settings
+ * panel, then the parts with lists of their own.
+ */
+:root {
+  color-scheme: dark;
+  --bg: #121418;
+  --panel: #1b1e24;
+  --line: #2c313a;
+  --text: #e6e8ec;
+  --muted: #9aa1ad;
+  --accent: #6aa8ff;
+  --error: #ff7a7a;
+  --ok: #7ad99a;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+h1 { font-size: 15px; letter-spacing: 0.08em; margin: 0; font-weight: 650; }
+
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+
+button, .button {
+  font: inherit;
+  color: var(--text);
+  background: #262b33;
+  border: 1px solid #353b46;
+  border-radius: 6px;
+  padding: 5px 11px;
+  cursor: pointer;
+  display: inline-block;
+  user-select: none;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+button:hover:not(:disabled), .button:hover { border-color: #4a5260; }
+button:disabled, .button.disabled { opacity: 0.45; cursor: default; }
+.primary { background: #23416b; border-color: #2f5689; }
+button:focus-visible, .button:focus-within, select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+select, input[type="range"] { font: inherit; }
+select {
+  color: var(--text);
+  background: #262b33;
+  border: 1px solid #353b46;
+  border-radius: 6px;
+  padding: 4px 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+main { flex: 1; display: flex; min-height: 0; }
+
+/* ---- the picture, and what lies over it ---- */
+#stage { flex: 1; position: relative; background: #000; min-width: 0; }
+#screen { width: 100%; height: 100%; display: block; }
+#screen.aiming { cursor: crosshair; touch-action: none; }
+#bios.dragging { outline: 3px dashed var(--accent); outline-offset: 4px; }
+#stage.dragging { outline: 3px dashed var(--accent); outline-offset: -10px; }
+
+#placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  text-align: center;
+  padding: 20px;
+  pointer-events: none;
+}
+#placeholder strong { color: var(--text); }
+
+.subhead { font-weight: 600; margin: 14px 0 4px; }
+button.active { outline: 2px solid var(--ok); }
+#paused-badge, #speed-badge, #sound-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.7);
+  font-weight: 600;
+}
+#speed-badge { left: auto; right: 12px; }
+#toast {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 80%;
+  padding: 5px 12px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.78);
+  pointer-events: none;
+}
+#toast.error { color: var(--error); }
+#toast.ok { color: var(--ok); }
+
+/* ---- the settings panel ---- */
+aside {
+  width: 360px;
+  flex: none;
+  overflow-y: auto;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  padding: 10px 12px 20px;
+}
+
+details { border-top: 1px solid var(--line); padding: 8px 0; }
+summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
+details > :not(summary) { margin-top: 10px; }
+
+/* A setting: a field label in a fixed column, then its control. Checkbox
+ * labels are not field labels: they keep their text on one line. */
+.row { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
+.row > label:first-child:not(:only-child):not(:has(input)) {
+  width: 104px;
+  white-space: nowrap;
+  color: var(--muted);
+  flex: none;
+  line-height: 1.25;
+}
+.row > label:has(input[type="checkbox"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex: none;
+}
+.row > select { flex: 1 1 140px; min-width: 0; }
+.row.buttons { gap: 8px; }
+/* The Nintendo 64's Paks, and the Game Boy game in a Transfer Pak */
+.pak-row + .pak-row { margin-top: 8px; }
+.gb-slot {
+  margin: 6px 0 10px;
+  padding: 7px 10px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #20242b;
+}
+.gb-slot .hint { margin: 0 0 8px; overflow-wrap: anywhere; }
+#lib-pick { margin: 0 0 8px; font-weight: 600; }
+.row input[type="range"] { flex: 1 1 120px; min-width: 80px; }
+.row > .hint { margin: 0; flex: 1 1 150px; }
+
+.hint { color: var(--muted); font-size: 12.5px; line-height: 1.45; margin: 6px 0 0; }
+#status { min-height: 1.45em; margin: 0 0 4px; }
+#status.error { color: var(--error); }
+#status.ok { color: var(--ok); }
+#save-warning { border: 1px solid var(--error); border-radius: 4px; padding: 8px; margin: 0 0 8px; }
+#save-warning p { margin: 0 0 6px; color: var(--error); }
+.game-title { margin: 0 0 6px; color: var(--muted); font-size: 12.5px; word-break: break-all; }
+
+#slot-thumb {
+  display: block;
+  width: 160px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+
+/* Controller mappings and shortcuts */
+.mapping { width: 100%; border-collapse: collapse; }
+.mapping td { padding: 5px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.mapping td:first-child { width: 64px; color: var(--muted); white-space: nowrap; }
+.mapping td.binds { font-size: 12.5px; }
+.mapping td.actions { text-align: right; white-space: nowrap; }
+.mapping button { padding: 3px 10px; font-size: 12px; margin-left: 4px; }
+.mapping tr.capturing td { background: #23416b; }
+
+#channels .row label:first-child { width: 104px; }
+
+#hotkey-table { width: 100%; border-collapse: collapse; }
+#hotkey-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 4px 4px;
+}
+#hotkey-table td { padding: 5px 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+#hotkey-table td:first-child { color: var(--muted); width: 116px; white-space: nowrap; }
+#hotkey-table td.binds { font-size: 12.5px; white-space: nowrap; }
+#hotkey-table button { padding: 3px 9px; font-size: 12px; margin-left: 2px; }
+#hotkey-table tr.capturing td { background: #23416b; }
+
+button.danger { border-color: #7a3434; color: var(--error); }
+#panel-toggle[aria-expanded="true"] { border-color: var(--accent); }
+
+/* On a narrow screen the panel goes below the picture. */
+@media (max-width: 760px) {
+  main { flex-direction: column; }
+  #stage { min-height: 55vh; }
+  aside { width: auto; border-left: 0; border-top: 1px solid var(--line); }
+}
+
+/* BIOS files */
+.bios { margin: 0 0 14px; }
+.bios-title { margin: 12px 0 2px; font-weight: 600; }
+.bios .row.buttons { margin-top: 8px; }
+.bios-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 7px 8px 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #20242b;
+}
+.bios-file > div { flex: 1; min-width: 0; }
+.bios-file-name { overflow-wrap: anywhere; line-height: 1.3; }
+.bios-file .hint { margin: 2px 0 0; }
+.bios-file button { flex: none; padding: 3px 10px; font-size: 12.5px; }
+
+/* Library */
+#library {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px 0;
+  gap: 8px;
+}
+.lib-bar { display: flex; gap: 8px; align-items: center; }
+#lib-search {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid #353b46;
+  border-radius: 6px;
+  padding: 5px 8px;
+  font: inherit;
+}
+#lib-folders { display: flex; flex-wrap: wrap; gap: 6px; }
+.lib-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 4px 3px 9px;
+  font-size: 13px;
+}
+.lib-folder .hint { margin: 0; }
+.lib-folder button { padding: 1px 7px; font-size: 12.5px; }
+#lib-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+#lib-kinds button[aria-pressed="true"] { border-color: var(--accent); background: #24324a; }
+#lib-note { margin: 0; }
+#lib-list {
+  list-style: none;
+  margin: 0 -14px;
+  padding: 0 14px 14px;
+  overflow-y: auto;
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+#lib-list button {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 7px 4px;
+}
+#lib-list button:hover { background: var(--panel); }
+#lib-list .t { color: var(--text); }
+#lib-list .tags {
+  color: var(--muted);
+  font-size: 12.5px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kind {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #2c313a;
+  color: var(--muted);
+}
+.kind-nes { color: #ff9a8a; }
+.kind-gb { color: #b8d68a; }
+.kind-gbc { color: #e6b0ff; }
+.kind-gba { color: #8ab4ff; }
+.kind-snes { color: #ffd27a; }
+.kind-n64 { color: #7fd8c8; }
+.lib-drop { margin: 0; white-space: nowrap; }
+@media (max-width: 700px) { .lib-drop { display: none; } }
+#device2-box { margin-top: 14px; }
+
+/* Cheats */
+.row > input[type="text"], #cheat-code {
+  font: inherit;
+  color: var(--text);
+  background: #262b33;
+  border: 1px solid #353b46;
+  border-radius: 6px;
+  padding: 4px 8px;
+  min-width: 0;
+}
+.row > input[type="text"] { flex: 1 1 140px; }
+#cheat-code {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  resize: vertical;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+#cheat-box > .row { margin-top: 8px; }
+#cheat-list { list-style: none; margin: 0; padding: 0; }
+#cheat-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 7px 8px 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #20242b;
+}
+#cheat-list label { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
+#cheat-list label > div { min-width: 0; overflow-wrap: anywhere; line-height: 1.3; }
+#cheat-list .hint { margin: 2px 0 0; }
+#cheat-list button { flex: none; padding: 3px 10px; font-size: 12.5px; }
+.cheat-problem { color: var(--error); font-size: 12.5px; line-height: 1.45; margin: 6px 0 0; }
+#search-results {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+#search-results th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 4px 4px;
+}
+#search-results td { padding: 4px; border-bottom: 1px solid var(--line); }
+#search-results td:first-child {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+#search-results td:last-child { text-align: right; }
+#search-results button { padding: 3px 10px; font-size: 12px; }
