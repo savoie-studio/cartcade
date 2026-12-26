@@ -1112,6 +1112,7 @@ static s32 sign9(u32 v) { return (s32)(v << 23) >> 23; }
 /* Carries out one command. */
 static void command(const u32 *c) {
     u32 op = (c[0] >> 24) & 63;
+    s64 done;
     took = 4;
 
     switch (op) {
@@ -1125,7 +1126,17 @@ static void command(const u32 *c) {
         if (g.dp_busy < time_now()) g.dp_busy = time_now();
         /* It takes a while to say so. The RSP, which sent this, has a little
          * left to do, and Diddy Kong Racing can stop if it isn't done first. */
-        set_event(EV_DP, g.dp_busy + 1000);
+        done = g.dp_busy + 1000;
+        /* Donkey Kong 64 divides by the fields since its last update without
+         * looking for 0. After it has loaded a scene, its first picture takes
+         * only 12 ms, and when the loading ends just as a field starts, two
+         * updates fall in it: the story after a new game stopped for good. A
+         * console's loading ends at another moment, which the timing here isn't
+         * close enough to match. So a picture started and finished within a
+         * field ends as the next starts; it couldn't be shown before that. */
+        if (n64_whole_fields && g.dp_open == 1 && done < g.ev[EV_FRAME])
+            done = g.ev[EV_FRAME] + 10000;
+        set_event(EV_DP, done);
         g.dp_open = 0;
         break;
     case 0x2A:                                              /* set key GB */

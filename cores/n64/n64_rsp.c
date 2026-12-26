@@ -250,7 +250,7 @@ void dp_reg_write(u32 n, u32 v) {
     case 1:                                                 /* END */
         g.dp_end = v & 0xFFFFF8;
         if (g.dp_valid) { g.dp_cur = g.dp_start; g.dp_valid = 0; }
-        if (!(g.dp_status & 2)) { g.dp_open = 1; rdp_run(); }
+        if (!(g.dp_status & 2)) { if (!g.dp_open) g.dp_open = 1; rdp_run(); }
         break;
     case 3:                                                 /* STATUS */
         if (v & 1) g.dp_status &= ~1u;

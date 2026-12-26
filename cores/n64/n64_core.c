@@ -27,8 +27,8 @@ static EmuInfo info = {
  * reason it isn't machine state (read by tests/n64_state_coverage.py):
  *   rom rom_size rom_hash cic tv_pal cart_eeprom cart_sram cart_flash info
  *                          the game file and facts derived from it at load
- *   overclock_waits overclock_cost
- *                          what the game needs (emu_set_overclock)
+ *   overclock_waits overclock_cost n64_whole_fields
+ *                          what the game needs (emu_set_overclock, n64_rdp.c)
  *   loaded state_buf state_new state_max pending_input pending_stick
  *                          adapter bookkeeping, buffers, and input the host
  *                          sets before every frame
@@ -55,8 +55,9 @@ static EmuInfo info = {
  *                          scratch within one picture
  * N64_STATE_EXCLUDED:
  *   rom rom_size rom_hash cic tv_pal cart_eeprom cart_sram cart_flash info
- *   overclock_waits overclock_cost loaded state_buf state_new state_max
- *   pending_input pending_stick n64_accessory gb_cart cost_wanted cpu_cost
+ *   overclock_waits overclock_cost n64_whole_fields loaded state_buf
+ *   state_new state_max pending_input pending_stick n64_accessory gb_cart
+ *   cost_wanted cpu_cost
  *   sound_volume frame_time n64_audio n64_audio_frames n64_picture n64_height
  *   n64_interlaced map_r map_w fetch_page fetch_line fetch_phys fetch_cached
  *   fetch_ptr op_of word_of stale samp samp_ready m rcp_table rsq_table swiz
@@ -79,6 +80,7 @@ static s32 pending_stick[4][2];
 s32 cpu_cost = 32;
 static s32 cost_wanted = 32;
 static u32 overclock_waits;
+u32 n64_whole_fields;
 static s32 overclock_cost;      /* the least an instruction may cost */
 /* The overclock starts this long after power-on, and one game's stops this long
  * before a timer goes off (emu_set_overclock). */
@@ -207,7 +209,7 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     cart_find_save();
     /* Donkey Kong 64, Off Road Challenge, Goin' Quackers and Nagano Winter
      * Olympics '98: see emu_set_overclock. */
-    overclock_waits = rom[0x3C ^ 3] == 'D' && rom[0x3D ^ 3] == 'O';
+    n64_whole_fields = overclock_waits = rom[0x3C ^ 3] == 'D' && rom[0x3D ^ 3] == 'O';
     overclock_cost = (rom[0x3C ^ 3] == 'O' && rom[0x3D ^ 3] == 'F')
             || (rom[0x3C ^ 3] == 'D' && rom[0x3D ^ 3] == 'Q') ? 32
         : rom[0x3C ^ 3] == 'H' && rom[0x3D ^ 3] == '5' ? 21 : 8;

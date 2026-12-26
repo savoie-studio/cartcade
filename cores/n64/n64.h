@@ -137,7 +137,8 @@ typedef struct N64 {
 
     /* ---- RDP ---- */
     u32 dp_start, dp_end, dp_cur, dp_status, dp_start_new, dp_valid;
-    u32 dp_open;                /* it has had commands since the last full sync */
+    /* it has had commands since the last full sync: 1 in this field only, 2 before it too */
+    u32 dp_open;
     s64 dp_busy;                /* when the work so far would be finished */
     u32 dp_cmd[44], dp_cmd_len;
     u32 som_hi, som_lo;
@@ -203,6 +204,7 @@ static inline void end_slice(void) { if (g.left > 0) { g.now = time_now(); g.lef
 void mem_reset(void);
 u32  io_read(u32 addr);         /* physical, word aligned */
 void io_write(u32 addr, u32 v);
+extern u32 n64_whole_fields;   /* Donkey Kong 64: see command() in n64_rdp.c */
 void mi_raise(u32 bits);
 void mi_clear(u32 bits);
 void set_event(u32 which, s64 when);

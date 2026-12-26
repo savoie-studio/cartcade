@@ -51,6 +51,8 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **auto** Drawing four pixels at a time against one by one (`n64_draw.mjs`): 1,500 lists of random triangles and rectangles, with random settings, give the same picture, depths and ninth bits.
 - **auto** A third (`n64_sound.mjs`): sound buffers that end on and off an 8 KB boundary (Twisted Edge Extreme Snowboarding).
 - **auto** A fourth (`n64_overclock.mjs`): Donkey Kong 64's overclock waits while a timer is about to go off; every game starts at normal speed; Off Road Challenge and Goin' Quackers stay there; Nagano Winter Olympics '98 goes no faster than 150%.
+- **auto** A fifth (`n64_whole_fields.mjs`): in Donkey Kong 64 a picture started and finished within one screen refresh ends with it; in other games it ends at once.
+- **by hand** Donkey Kong 64: the story after a new game plays through to the tree house at 100%, 150% and 200%, and with the speed changing on the way (18 runs).
 - **by hand** Donkey Kong 64: the DK Rap's music starts with its words at every overclock from 100% to 400%.
 - **by hand** Pokémon Stadium with Red in the Transfer Pak: the game shows the trainer and the party, and the GB Tower plays Red and saves to it; the save then loads in the Game Boy core. Pokémon Stadium 2 with Gold: the trainer is shown. Each of these with its own Game Boy game: Mario Golf sends its records, Mario Tennis finds the game and transfers characters, Mickey's Speedway USA adds Huey, Perfect Dark opens the Cloaking Device cheat.
 - **auto** Save-state coverage, the core contract, cheats, and states in a rearranged core.

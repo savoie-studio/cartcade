@@ -229,6 +229,7 @@ nintendo_64() {
   node tests/n64_sound.mjs
   node tests/n64_draw.mjs
   node tests/n64_overclock.mjs
+  node tests/n64_whole_fields.mjs
   node tests/n64_synthetic_rom.mjs --rom "$ROMS/synthetic.z64"
   node tests/core_contract.mjs player/cores/n64.wasm "$ROMS/synthetic.z64" | tail -1
   node tests/cheats.mjs player/cores/n64.wasm "$ROMS/synthetic.z64" | tail -n +2

@@ -489,6 +489,7 @@ void run_event(u32 which) {
     case EV_FRAME:
         g.vi_start = when;
         g.vi_field ^= 1;
+        if (g.dp_open) g.dp_open = 2;
         g.ev[EV_FRAME] = when + vi_field_time();
         break;
     case EV_COMPARE:

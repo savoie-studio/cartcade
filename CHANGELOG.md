@@ -2,6 +2,7 @@
 
 ## Next
 
+- Nintendo 64: Donkey Kong 64's story scenes after starting a new game no longer freeze. They could at any speed; fast forward only got there sooner.
 - Nintendo 64: Donald Duck: Goin' Quackers always runs at normal speed. With the CPU overclock, Donald could freeze for good after a conversation.
 - New layout: one slim bar with pause, fast forward, save and load, and settings in four tabs instead of one long list.
 - TV view: large text and full screen for the couch, worked entirely with a controller. Press both sticks in (or F2) for the menu.
