@@ -26,21 +26,27 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
 <!-- The buttons along the top. js/app.js does the work for every id here. -->
 <header>
   <h1>MULTI_EMU</h1>
-  <div class="toolbar">
-    <label class="button primary">Open game…<input id="file" type="file" hidden></label>
-    <button id="library-toggle" aria-pressed="false"
-      title="Show the games in your library folders">Library</button>
-    <button id="test-system" title="Load the built-in test system">Test system</button>
-    <span class="sep"></span>
-    <button id="pause" disabled>Pause</button>
-    <button id="fast" disabled aria-pressed="false">Fast forward</button>
-    <button id="reset" disabled title="The console's reset button">Reset</button>
-    <button id="power" disabled title="Turn the console off and on">Power cycle</button>
-    <button id="close-game" disabled title="Store the game's save and close it">Close game</button>
-    <span class="sep"></span>
-    <button id="panel-toggle" aria-controls="panel" aria-expanded="true"
-      title="Show or hide the settings panel">Settings</button>
+  <label class="button primary">Open…<input id="file" type="file" hidden></label>
+  <button id="library-toggle" aria-pressed="false"
+    title="Show the games in your library folders">Library</button>
+  <p id="now-playing"></p>
+  <button id="pause" disabled>Pause</button>
+  <button id="fast" disabled aria-pressed="false">Fast</button>
+  <button id="quick-save" disabled>Save</button>
+  <button id="quick-load" disabled>Load</button>
+  <!-- What is used now and then. A click on any of these closes the menu. -->
+  <div id="more-box">
+    <button id="more-toggle" aria-controls="more" aria-expanded="false">More</button>
+    <div id="more" hidden>
+      <button id="reset" disabled title="The console's reset button">Reset</button>
+      <button id="power" disabled title="Turn the console off and on">Power cycle</button>
+      <button id="close-game" disabled title="Store the game's save and close it">Close
+        game</button>
+      <button id="test-system" title="Load the built-in test system">Test system</button>
+    </div>
   </div>
+  <button id="panel-toggle" aria-controls="panel" aria-expanded="true"
+    title="Show or hide the settings panel">Settings</button>
 </header>
 
 <main>
@@ -82,8 +88,15 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <button id="save-warning-export">Export save</button>
     </div>
     <p id="game-title" class="game-title"></p>
+    <!-- Each part below names its tab in data-tab; app.js shows one tab's parts. -->
+    <div id="panel-tabs" role="group" aria-label="Settings">
+      <button data-show="game">Game</button>
+      <button data-show="picture">Picture and sound</button>
+      <button data-show="controls">Controls</button>
+      <button data-show="system">System</button>
+    </div>
 
-    <details open>
+    <details data-tab="game" open>
       <summary>Save states</summary>
       <div class="row">
         <label for="slot">Slot</label>
@@ -103,7 +116,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <p id="state-hint" class="hint"></p>
     </details>
 
-    <details>
+    <details data-tab="game">
       <summary>Game save</summary>
       <p id="save-info" class="hint">Load a game to see its save.</p>
       <div class="row buttons">
@@ -115,7 +128,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         browsers can clear stored data.</p>
     </details>
 
-    <details id="cheats">
+    <details data-tab="game" id="cheats">
       <summary>Cheats</summary>
       <p id="cheat-none" class="hint">Load a game to use cheats.</p>
       <div id="cheat-box" hidden>
@@ -175,7 +188,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
     </details>
 
     <!-- Shown for cartridges with unusual hardware, and for the Nintendo 64's Paks. -->
-    <details id="extras" open hidden>
+    <details data-tab="game" id="extras" open hidden>
       <summary>Cartridge extras</summary>
       <div id="extras-tilt">
         <p id="tilt-note" class="hint"></p>
@@ -211,7 +224,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       </div>
     </details>
 
-    <details>
+    <details data-tab="picture" open>
       <summary>Video</summary>
       <p class="hint">A preset sets the other choices of its group. Change one of them and it becomes
         your own mix, which is kept while you try the presets.</p>
@@ -264,7 +277,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <p id="video-note" class="hint"></p>
     </details>
 
-    <details>
+    <details data-tab="picture" open>
       <summary>Audio</summary>
       <div class="row">
         <label for="audio-filter">Filter</label>
@@ -279,7 +292,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <p id="audio-note" class="hint">Sound starts after your first click or key press.</p>
     </details>
 
-    <details>
+    <details data-tab="system" open>
       <summary>Speed</summary>
       <div class="row">
         <label for="overclock">CPU overclock</label>
@@ -308,7 +321,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         games are heavy: start with 1 there, and turn it off if the picture stutters.</p>
     </details>
 
-    <details>
+    <details data-tab="system">
       <summary>NES</summary>
       <div class="row">
         <label for="nes-region">Run games on</label>
@@ -326,7 +339,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         of Castlevania's score), so leave this off for those.</p>
     </details>
 
-    <details>
+    <details data-tab="system">
       <summary>Game Boy</summary>
       <div class="row">
         <label for="gb-model">Run games on</label>
@@ -340,7 +353,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         save state loads only on the console it was made on.</p>
     </details>
 
-    <details id="bios">
+    <details data-tab="system" id="bios">
       <summary>BIOS</summary>
       <div class="row buttons">
         <label class="button" id="bios-folder-label">Add a BIOS folder…<input type="file"
@@ -356,7 +369,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         the file here. It stays in this browser and applies from the next game you load.</p>
     </details>
 
-    <details>
+    <details data-tab="controls" open>
       <summary>Controls</summary>
       <div class="row">
         <label for="map-system">System</label>
@@ -418,7 +431,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         keyboard and the first controller are player 1; the second controller is player 2.</p>
     </details>
 
-    <details id="backup">
+    <details data-tab="system" id="backup">
       <summary>Backup</summary>
       <div class="row buttons">
         <button id="backup-export">Export everything</button>
@@ -434,7 +447,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         other tabs first.</p>
     </details>
 
-    <details>
+    <details data-tab="system">
       <summary>Reset everything</summary>
       <p class="hint">Deletes everything this player keeps in this browser: game saves, save states,
         cheats, BIOS files, controller mappings, shortcuts and video and audio settings. It can't be

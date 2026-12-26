@@ -233,6 +233,23 @@ const checks = [
     const toast = !$('toast').hidden && $('toast').textContent === 'Reset.';
     $('panel-toggle').click(); await sleep(50);
     return closed && toast && !$('panel').hidden && $('toast').hidden;`],
+  ['each settings tab shows its own parts, and every part has a tab', `
+    const parts = [...$('panel').querySelectorAll('details')].filter(d => !d.hidden), seen = [];
+    for (const b of [...$('panel-tabs').children].reverse()) {
+      b.click();
+      const now = parts.filter(d => getComputedStyle(d).display !== 'none');
+      if (!now.length || now.some(d => d.dataset.tab !== b.dataset.show)) return false;
+      seen.push(...now);
+    }
+    return seen.length === parts.length && new Set(seen).size === parts.length;`],
+  ['the More menu opens, and closes after a choice, Escape or a click elsewhere', `
+    const open = () => { $('more-toggle').click(); return !$('more').hidden; };
+    const got = [$('more').hidden, open()];
+    $('reset').click(); got.push($('more').hidden, open());
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    got.push($('more').hidden, open());
+    $('screen').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    return got.concat($('more').hidden).every(Boolean);`],
   ['a shorter save file is filled out; a longer one is refused with both sizes', `
     const importSave = async n => {
       const dt = new DataTransfer();
@@ -427,6 +444,7 @@ const checks = [
 async function dropOn(send, id, paths) {
   const [x, y] = await inPage(send, `
     const box = document.getElementById('${id}'), el = box.querySelector('summary') ?? box;
+    if (box.dataset.tab) $('panel-tabs').querySelector(\`[data-show=\${box.dataset.tab}]\`).click();
     el.scrollIntoView({ block: 'center' });
     await sleep(100);
     const b = el.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2];`);
@@ -922,7 +940,7 @@ async function backupChecks(send) {
     hotkeys: { pause: { keys: ['KeyP'], pad: [8, 5] } }, panelOpen: false, overclock: 150,
     gbModel: 2, nesRegion: 2,
       snesPort2: 'scope', scopeTurbo: true, tiltMouse: true, rumble: false, light: 200,
-      tvCable: 'composite',
+      tvCable: 'composite', panelTab: 'system',
       ghosting: true, runAhead: 2, nesEdges: true,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },

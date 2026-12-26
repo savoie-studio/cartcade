@@ -31,16 +31,39 @@ body {
 header {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 8px 14px;
+  gap: 6px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 
-h1 { font-size: 15px; letter-spacing: 0.08em; margin: 0; font-weight: 650; }
-
-.toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+h1 { font-size: 15px; letter-spacing: 0.08em; margin: 0 8px 0 0; font-weight: 650; }
+#now-playing {
+  flex: 1;
+  min-width: 0;
+  margin: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  color: var(--muted);
+}
+#more-box { position: relative; }
+#more {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  padding: 5px;
+  border: 1px solid #353b46;
+  border-radius: 8px;
+  background: var(--panel);
+}
+#more button { text-align: left; background: none; border-color: transparent; }
+#more button:hover:not(:disabled) { background: #262b33; }
 
 button, .button {
   font: inherit;
@@ -133,9 +156,14 @@ aside {
   padding: 10px 12px 20px;
 }
 
+#panel-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 0 0 10px; }
+#panel-tabs button { padding: 5px 4px; }
+#panel-tabs button[aria-pressed="true"] { border-color: var(--accent); background: #24324a; }
+
 details { border-top: 1px solid var(--line); padding: 8px 0; }
 summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
 details > :not(summary) { margin-top: 10px; }
+details.other-tab { display: none; }
 
 /* A setting: a field label in a fixed column, then its control. Checkbox
  * labels are not field labels: they keep their text on one line. */
@@ -216,6 +244,9 @@ button.danger { border-color: #7a3434; color: var(--error); }
 
 /* On a narrow screen the panel goes below the picture. */
 @media (max-width: 760px) {
+  header { flex-wrap: wrap; }
+  #now-playing { flex: 1 0 100%; order: 1; }
+  #now-playing:empty { display: none; }
   main { flex-direction: column; }
   #stage { min-height: 55vh; }
   aside { width: auto; border-left: 0; border-top: 1px solid var(--line); }

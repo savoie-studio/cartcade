@@ -34,7 +34,7 @@ const DEFAULTS = {
   slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
   gbModel: 0, nesRegion: 0, snesPort2: 'pad', scopeTurbo: false,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
-  nesEdges: false,
+  nesEdges: false, panelTab: 'game',
 };
 const FAST_SPEED = 3;   // fast forward runs at three times normal speed
 
@@ -1479,7 +1479,7 @@ biosBox.addEventListener('drop', async ev => {
 function updateUi() {
   const on = !!session;
   for (const id of ['pause', 'reset', 'power', 'close-game', 'state-save', 'state-load',
-      'state-export', 'state-import'])
+      'state-export', 'state-import', 'quick-save', 'quick-load'])
     $(id).disabled = !on;
   $('state-import-label').classList.toggle('disabled', !on);
   const hasSave = on && session.core.saveRamSize() > 0;
@@ -1494,6 +1494,7 @@ function updateUi() {
   $('paused-badge').hidden = !(on && paused);
   $('placeholder').hidden = on;
   $('game-title').textContent = on ? `${session.core.info.system_name} — ${session.name}` : '';
+  $('now-playing').textContent = on ? splitName(session.name).title : '';
   $('screen').setAttribute('aria-label',
       on ? `Game screen: ${session.core.info.system_name}, ` +
         `${session.name}${paused ? ', paused' : ''}`
@@ -1717,6 +1718,38 @@ $('panel-toggle').onclick = () => {
 };
 applyPanel();
 
+// The panel's tabs: one shows the parts of the panel that name it.
+function showTab(name) {
+  const buttons = [...$('panel-tabs').children];
+  if (!buttons.some(b => b.dataset.show === name)) name = 'game';
+  for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.show === name));
+  for (const part of $('panel').querySelectorAll('details'))
+    part.classList.toggle('other-tab', part.dataset.tab !== name);
+  $('panel').scrollTop = 0;
+}
+for (const b of $('panel-tabs').children) b.onclick = () => {
+  settings.panelTab = b.dataset.show;
+  persist();
+  showTab(settings.panelTab);
+};
+showTab(settings.panelTab);
+
+// The More menu closes after a choice, a click elsewhere or Escape.
+function showMore(on) {
+  $('more').hidden = !on;
+  $('more-toggle').setAttribute('aria-expanded', String(on));
+}
+$('more-toggle').onclick = () => showMore($('more').hidden);
+$('more').addEventListener('click', () => showMore(false));
+window.addEventListener('pointerdown', ev => {
+  if (!$('more-box').contains(ev.target)) showMore(false);
+});
+window.addEventListener('keydown', ev => {
+  if (ev.key !== 'Escape' || $('more').hidden) return;
+  showMore(false);
+  $('more-toggle').focus();
+});
+
 // ------------------------------------------------------------ backup
 const NOTE_KEY = 'multi-emu-note';     // a message to show after a restart
 const counted = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -1837,8 +1870,8 @@ $('power').onclick = () => {
 };
 
 $('slot').onchange = ev => { settings.slot = +ev.target.value; persist(); refreshSlots(); };
-$('state-save').onclick = saveState;
-$('state-load').onclick = loadState;
+$('state-save').onclick = $('quick-save').onclick = saveState;
+$('state-load').onclick = $('quick-load').onclick = loadState;
 $('state-undo').onclick = undoLoad;
 $('state-export').onclick = () => {
   try {
@@ -1915,6 +1948,8 @@ function applyHotkeys() {
   $('fast').title = `Run at ${FAST_SPEED}× speed until pressed again (${name('fast')})`;
   $('state-save').title = name('save');
   $('state-load').title = name('load');
+  $('quick-save').title = `Save state to the chosen slot (${name('save')})`;
+  $('quick-load').title = `Load state from the chosen slot (${name('load')})`;
   $('state-hint').textContent = `${name('save')} saves, ${name('load')} loads the selected slot.`;
   renderHotkeys();
 }

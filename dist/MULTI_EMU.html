@@ -93,16 +93,39 @@ body {
 header {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 8px 14px;
+  gap: 6px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 
-h1 { font-size: 15px; letter-spacing: 0.08em; margin: 0; font-weight: 650; }
-
-.toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+h1 { font-size: 15px; letter-spacing: 0.08em; margin: 0 8px 0 0; font-weight: 650; }
+#now-playing {
+  flex: 1;
+  min-width: 0;
+  margin: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  color: var(--muted);
+}
+#more-box { position: relative; }
+#more {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  padding: 5px;
+  border: 1px solid #353b46;
+  border-radius: 8px;
+  background: var(--panel);
+}
+#more button { text-align: left; background: none; border-color: transparent; }
+#more button:hover:not(:disabled) { background: #262b33; }
 
 button, .button {
   font: inherit;
@@ -195,9 +218,14 @@ aside {
   padding: 10px 12px 20px;
 }
 
+#panel-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 0 0 10px; }
+#panel-tabs button { padding: 5px 4px; }
+#panel-tabs button[aria-pressed="true"] { border-color: var(--accent); background: #24324a; }
+
 details { border-top: 1px solid var(--line); padding: 8px 0; }
 summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
 details > :not(summary) { margin-top: 10px; }
+details.other-tab { display: none; }
 
 /* A setting: a field label in a fixed column, then its control. Checkbox
  * labels are not field labels: they keep their text on one line. */
@@ -278,6 +306,9 @@ button.danger { border-color: #7a3434; color: var(--error); }
 
 /* On a narrow screen the panel goes below the picture. */
 @media (max-width: 760px) {
+  header { flex-wrap: wrap; }
+  #now-playing { flex: 1 0 100%; order: 1; }
+  #now-playing:empty { display: none; }
   main { flex-direction: column; }
   #stage { min-height: 55vh; }
   aside { width: auto; border-left: 0; border-top: 1px solid var(--line); }
@@ -4008,7 +4039,7 @@ const DEFAULTS = {
   slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
   gbModel: 0, nesRegion: 0, snesPort2: 'pad', scopeTurbo: false,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
-  nesEdges: false,
+  nesEdges: false, panelTab: 'game',
 };
 const FAST_SPEED = 3;   // fast forward runs at three times normal speed
 
@@ -5453,7 +5484,7 @@ biosBox.addEventListener('drop', async ev => {
 function updateUi() {
   const on = !!session;
   for (const id of ['pause', 'reset', 'power', 'close-game', 'state-save', 'state-load',
-      'state-export', 'state-import'])
+      'state-export', 'state-import', 'quick-save', 'quick-load'])
     $(id).disabled = !on;
   $('state-import-label').classList.toggle('disabled', !on);
   const hasSave = on && session.core.saveRamSize() > 0;
@@ -5468,6 +5499,7 @@ function updateUi() {
   $('paused-badge').hidden = !(on && paused);
   $('placeholder').hidden = on;
   $('game-title').textContent = on ? `${session.core.info.system_name} — ${session.name}` : '';
+  $('now-playing').textContent = on ? splitName(session.name).title : '';
   $('screen').setAttribute('aria-label',
       on ? `Game screen: ${session.core.info.system_name}, ` +
         `${session.name}${paused ? ', paused' : ''}`
@@ -5691,6 +5723,38 @@ $('panel-toggle').onclick = () => {
 };
 applyPanel();
 
+// The panel's tabs: one shows the parts of the panel that name it.
+function showTab(name) {
+  const buttons = [...$('panel-tabs').children];
+  if (!buttons.some(b => b.dataset.show === name)) name = 'game';
+  for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.show === name));
+  for (const part of $('panel').querySelectorAll('details'))
+    part.classList.toggle('other-tab', part.dataset.tab !== name);
+  $('panel').scrollTop = 0;
+}
+for (const b of $('panel-tabs').children) b.onclick = () => {
+  settings.panelTab = b.dataset.show;
+  persist();
+  showTab(settings.panelTab);
+};
+showTab(settings.panelTab);
+
+// The More menu closes after a choice, a click elsewhere or Escape.
+function showMore(on) {
+  $('more').hidden = !on;
+  $('more-toggle').setAttribute('aria-expanded', String(on));
+}
+$('more-toggle').onclick = () => showMore($('more').hidden);
+$('more').addEventListener('click', () => showMore(false));
+window.addEventListener('pointerdown', ev => {
+  if (!$('more-box').contains(ev.target)) showMore(false);
+});
+window.addEventListener('keydown', ev => {
+  if (ev.key !== 'Escape' || $('more').hidden) return;
+  showMore(false);
+  $('more-toggle').focus();
+});
+
 // ------------------------------------------------------------ backup
 const NOTE_KEY = 'multi-emu-note';     // a message to show after a restart
 const counted = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -5811,8 +5875,8 @@ $('power').onclick = () => {
 };
 
 $('slot').onchange = ev => { settings.slot = +ev.target.value; persist(); refreshSlots(); };
-$('state-save').onclick = saveState;
-$('state-load').onclick = loadState;
+$('state-save').onclick = $('quick-save').onclick = saveState;
+$('state-load').onclick = $('quick-load').onclick = loadState;
 $('state-undo').onclick = undoLoad;
 $('state-export').onclick = () => {
   try {
@@ -5889,6 +5953,8 @@ function applyHotkeys() {
   $('fast').title = `Run at ${FAST_SPEED}× speed until pressed again (${name('fast')})`;
   $('state-save').title = name('save');
   $('state-load').title = name('load');
+  $('quick-save').title = `Save state to the chosen slot (${name('save')})`;
+  $('quick-load').title = `Load state from the chosen slot (${name('load')})`;
   $('state-hint').textContent = `${name('save')} saves, ${name('load')} loads the selected slot.`;
   renderHotkeys();
 }
@@ -6676,21 +6742,27 @@ return {  };
 <!-- The buttons along the top. js/app.js does the work for every id here. -->
 <header>
   <h1>MULTI_EMU</h1>
-  <div class="toolbar">
-    <label class="button primary">Open game…<input id="file" type="file" hidden></label>
-    <button id="library-toggle" aria-pressed="false"
-      title="Show the games in your library folders">Library</button>
-    <button id="test-system" title="Load the built-in test system">Test system</button>
-    <span class="sep"></span>
-    <button id="pause" disabled>Pause</button>
-    <button id="fast" disabled aria-pressed="false">Fast forward</button>
-    <button id="reset" disabled title="The console's reset button">Reset</button>
-    <button id="power" disabled title="Turn the console off and on">Power cycle</button>
-    <button id="close-game" disabled title="Store the game's save and close it">Close game</button>
-    <span class="sep"></span>
-    <button id="panel-toggle" aria-controls="panel" aria-expanded="true"
-      title="Show or hide the settings panel">Settings</button>
+  <label class="button primary">Open…<input id="file" type="file" hidden></label>
+  <button id="library-toggle" aria-pressed="false"
+    title="Show the games in your library folders">Library</button>
+  <p id="now-playing"></p>
+  <button id="pause" disabled>Pause</button>
+  <button id="fast" disabled aria-pressed="false">Fast</button>
+  <button id="quick-save" disabled>Save</button>
+  <button id="quick-load" disabled>Load</button>
+  <!-- What is used now and then. A click on any of these closes the menu. -->
+  <div id="more-box">
+    <button id="more-toggle" aria-controls="more" aria-expanded="false">More</button>
+    <div id="more" hidden>
+      <button id="reset" disabled title="The console's reset button">Reset</button>
+      <button id="power" disabled title="Turn the console off and on">Power cycle</button>
+      <button id="close-game" disabled title="Store the game's save and close it">Close
+        game</button>
+      <button id="test-system" title="Load the built-in test system">Test system</button>
+    </div>
   </div>
+  <button id="panel-toggle" aria-controls="panel" aria-expanded="true"
+    title="Show or hide the settings panel">Settings</button>
 </header>
 
 <main>
@@ -6732,8 +6804,15 @@ return {  };
       <button id="save-warning-export">Export save</button>
     </div>
     <p id="game-title" class="game-title"></p>
+    <!-- Each part below names its tab in data-tab; app.js shows one tab's parts. -->
+    <div id="panel-tabs" role="group" aria-label="Settings">
+      <button data-show="game">Game</button>
+      <button data-show="picture">Picture and sound</button>
+      <button data-show="controls">Controls</button>
+      <button data-show="system">System</button>
+    </div>
 
-    <details open>
+    <details data-tab="game" open>
       <summary>Save states</summary>
       <div class="row">
         <label for="slot">Slot</label>
@@ -6753,7 +6832,7 @@ return {  };
       <p id="state-hint" class="hint"></p>
     </details>
 
-    <details>
+    <details data-tab="game">
       <summary>Game save</summary>
       <p id="save-info" class="hint">Load a game to see its save.</p>
       <div class="row buttons">
@@ -6765,7 +6844,7 @@ return {  };
         browsers can clear stored data.</p>
     </details>
 
-    <details id="cheats">
+    <details data-tab="game" id="cheats">
       <summary>Cheats</summary>
       <p id="cheat-none" class="hint">Load a game to use cheats.</p>
       <div id="cheat-box" hidden>
@@ -6825,7 +6904,7 @@ return {  };
     </details>
 
     <!-- Shown for cartridges with unusual hardware, and for the Nintendo 64's Paks. -->
-    <details id="extras" open hidden>
+    <details data-tab="game" id="extras" open hidden>
       <summary>Cartridge extras</summary>
       <div id="extras-tilt">
         <p id="tilt-note" class="hint"></p>
@@ -6861,7 +6940,7 @@ return {  };
       </div>
     </details>
 
-    <details>
+    <details data-tab="picture" open>
       <summary>Video</summary>
       <p class="hint">A preset sets the other choices of its group. Change one of them and it becomes
         your own mix, which is kept while you try the presets.</p>
@@ -6914,7 +6993,7 @@ return {  };
       <p id="video-note" class="hint"></p>
     </details>
 
-    <details>
+    <details data-tab="picture" open>
       <summary>Audio</summary>
       <div class="row">
         <label for="audio-filter">Filter</label>
@@ -6929,7 +7008,7 @@ return {  };
       <p id="audio-note" class="hint">Sound starts after your first click or key press.</p>
     </details>
 
-    <details>
+    <details data-tab="system" open>
       <summary>Speed</summary>
       <div class="row">
         <label for="overclock">CPU overclock</label>
@@ -6958,7 +7037,7 @@ return {  };
         games are heavy: start with 1 there, and turn it off if the picture stutters.</p>
     </details>
 
-    <details>
+    <details data-tab="system">
       <summary>NES</summary>
       <div class="row">
         <label for="nes-region">Run games on</label>
@@ -6976,7 +7055,7 @@ return {  };
         of Castlevania's score), so leave this off for those.</p>
     </details>
 
-    <details>
+    <details data-tab="system">
       <summary>Game Boy</summary>
       <div class="row">
         <label for="gb-model">Run games on</label>
@@ -6990,7 +7069,7 @@ return {  };
         save state loads only on the console it was made on.</p>
     </details>
 
-    <details id="bios">
+    <details data-tab="system" id="bios">
       <summary>BIOS</summary>
       <div class="row buttons">
         <label class="button" id="bios-folder-label">Add a BIOS folder…<input type="file"
@@ -7006,7 +7085,7 @@ return {  };
         the file here. It stays in this browser and applies from the next game you load.</p>
     </details>
 
-    <details>
+    <details data-tab="controls" open>
       <summary>Controls</summary>
       <div class="row">
         <label for="map-system">System</label>
@@ -7068,7 +7147,7 @@ return {  };
         keyboard and the first controller are player 1; the second controller is player 2.</p>
     </details>
 
-    <details id="backup">
+    <details data-tab="system" id="backup">
       <summary>Backup</summary>
       <div class="row buttons">
         <button id="backup-export">Export everything</button>
@@ -7084,7 +7163,7 @@ return {  };
         other tabs first.</p>
     </details>
 
-    <details>
+    <details data-tab="system">
       <summary>Reset everything</summary>
       <p class="hint">Deletes everything this player keeps in this browser: game saves, save states,
         cheats, BIOS files, controller mappings, shortcuts and video and audio settings. It can't be

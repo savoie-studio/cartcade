@@ -2,6 +2,7 @@
 
 ## Next
 
+- New layout: one slim bar with pause, fast forward, save and load, and settings in four tabs instead of one long list.
 - NES: stray dashes and lines at the edge of status bars and split pictures are gone (Ufouria, Where's Waldo, Hammerin' Harry, Tiny Toon Adventures 2, Captain Skyhawk and many others).
 - NES: the European cartridge with Super Mario Bros., Tetris and Nintendo World Cup now loads (mapper 37).
 - Super Game Boy: a game that changes its border no longer shows a scrambled one for a moment first (Mario's Picross, Street Fighter II, Desert Strike and others).
