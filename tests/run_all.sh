@@ -212,6 +212,7 @@ super_nintendo() {
   node tests/snes_synthetic_rom.mjs
   node tests/snes_timing.mjs
   node tests/snes_draw.mjs
+  node tests/overclock_rules.mjs
   python3 tests/snes_gauss.py
   echo
   echo "== Super Nintendo: public test programs"

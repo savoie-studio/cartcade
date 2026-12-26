@@ -122,7 +122,8 @@ static EmuInfo info = {
  *   rom_cheats rom_cheat_count
  *                             the cheats in use, a host setting
  * The adapter's own variables (below):
- *   loaded rom_hash save_size the loaded game, fixed at load; the hash is
+ *   loaded rom_hash normal_speed save_size
+ *                             the loaded game, fixed at load; the hash is
  *                             saved in the ROMH chunk and checked
  *   pending_input             the host's buttons for the next frame
  *   video_ptr audio_stereo audio_count
@@ -146,8 +147,8 @@ static EmuInfo info = {
  *                             frame starts
  * NES_STATE_EXCLUDED: rom_input prg_rom chr_rom vrc7_sound vrc7_tuned framebuffer
  *   audio_buf bus_flat_memory chan_vol
- *   loaded rom_hash save_size pending_input video_ptr audio_stereo audio_count
- *   state_buf state_new state_max save_scratch vrc7_new message channel_names
+ *   loaded rom_hash normal_speed save_size pending_input video_ptr audio_stereo
+ *   audio_count state_buf state_new state_max save_scratch vrc7_new message channel_names
  *   pal region_choice pre_line info
  *   oc_extra oc_left rom_cheats rom_cheat_count
  *   late_halt late_len late_was late_halts late_lens len_halts len_counts
@@ -165,6 +166,7 @@ _Static_assert(sizeof(struct NesState) == NES_STATE_BYTES, "NesState matches the
 /* ------------------------------------------------------------ adapter */
 
 static u32 loaded;
+static u8 normal_speed;          /* a game that never runs overclocked */
 static u32 rom_hash[2];          /* FNV-1a 64-bit of the ROM file, as two halves */
 static u32 save_size;            /* battery-backed bytes; 0 if no battery */
 static u32 pending_input[NES_PORTS];
@@ -270,6 +272,9 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     rc = nes_load_rom(size);
     if (rc) return load_error(rc);
     set_speed();
+    for (i = 16; i < size; i++) h = (h ^ rom_input[i]) * 1099511628211ull;
+    normal_speed = h == 0xf2dc7dcd887d38f6ull;     /* Super Cars, whatever its header */
+    h = 1469598103934665603ull;
     for (i = 0; i < size; i++) h = (h ^ rom_input[i]) * 1099511628211ull;
     rom_hash[0] = (u32)h;
     rom_hash[1] = (u32)(h >> 32);
@@ -360,10 +365,16 @@ EMU_EXPORT const char *emu_audio_channel_name(u32 index) {
  * percent of the console's CPU time each frame, 100 to 400. The extra CPU
  * cycles come just before each V-Blank (nes.c), with the
  * picture, sound and cartridge counters paused, so busy scenes slow down
- * less. Games that time themselves by the CPU can behave differently. */
+ * less. Games that time themselves by the CPU can behave differently.
+ *
+ * It starts 10 seconds after power-on or a reset. Camerica's games measure
+ * the console as they start and stop on one they don't know (Bee 52, both
+ * Dizzy games, Firehawk and others). Super Cars always runs at normal speed:
+ * faster, it can stop on the way into its shop. */
 EMU_EXPORT void emu_set_overclock(u32 percent) {
     if (percent < 100) percent = 100;
     if (percent > 400) percent = 400;
+    if (normal_speed) percent = 100;
     nes_set_overclock((pal ? 33248u : 29781u) * (percent - 100) / 100);
 }
 

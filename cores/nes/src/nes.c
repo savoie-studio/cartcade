@@ -254,6 +254,7 @@ static u64 cpu_cycles;
  * time, and a game that rewrites $2000 then gets a second NMI (Burai Fighter
  * crashes); on the pre-render line rendering has begun. */
 static u32 oc_left, oc_extra;
+#define OVERCLOCK_FROM 600 /* frames after power-on, see emu_set_overclock */
 /* The European (PAL) console: a slower CPU with 3.2 PPU dots to its cycle,
  * 312 lines with no odd-frame skip, and sound timing of its own. Set before
  * nes_init; region_choice is 0 as the header says, 1 NTSC, 2 PAL. */
@@ -2095,7 +2096,7 @@ static void ppu_tick(u32 cycles) {
             suppress_vblank = 0;
             frame_count++; /* a frame ends as V-Blank starts */
         }
-        if (scanline == 240 && ppu_cycle == 1) oc_left = oc_extra;
+        if (scanline == 240 && ppu_cycle == 1 && frame_count >= OVERCLOCK_FROM) oc_left = oc_extra;
         if (scanline == pre_line && ppu_cycle == 1) {
             vblank_flag = 0;
             sprite0_hit = 0;

@@ -244,6 +244,7 @@ typedef struct SNES {
     u8 pad_alu;
     u32 alu_shift;
     u32 dma_clocks;                 /* master cycles this DMA has taken */
+    u32 oc_wait;                    /* frames until the overclock may start */
     u16 joy_auto[4];                /* $4218-$421F */
     u32 joy_shift[2];               /* the manual serial read ($4016, $4017) */
     u8 joy_latch, pad2[3];

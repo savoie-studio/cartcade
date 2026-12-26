@@ -24,7 +24,7 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  * changeable variable in cores/gba is listed here with the reason it isn't
  * machine state (read by tests/gba_state_coverage.py):
  *   gba_rom gba_rom_size gba_rom_mask rom_buf rom_hash cart_locked cart_prints
- *                          the game file and facts derived from it at load
+ *   normal_speed           the game file and facts derived from it at load
  *   gba_bios gba_bios_real bios_buf bios_sum sin_table
  *                          the BIOS (a file, or the built-in replacement);
  *                          bios_sum is checked against the state on load
@@ -43,7 +43,7 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  *                          a host audio setting, and fixed names
  *   branched cur_addr cpu_busy bios_running cpu_stalled dma_rom dma_edge
  *                          scratch values within one CPU instruction
- *   due horizon dma_go apu_owed
+ *   due horizon dma_go settling apu_owed
  *                          time not yet passed on (none between frames), and
  *                          what follows from the state (time_plan)
  *   loop_seen round_       a waiting loop being looked for; forgetting costs
@@ -56,12 +56,13 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  *                          scratch buffers within one line or one BIOS call
  *   debug_regs             test-tool output only
  * GBA_STATE_EXCLUDED: gba_rom gba_rom_size gba_rom_mask rom_buf rom_hash
+ *   normal_speed
  *   cart_locked cart_prints gba_bios gba_bios_real bios_buf bios_sum sin_table
  *   cart_save_type cart_gpio gba_light gba_tilt_x gba_tilt_y gba_spin redraw_from
  *   loaded state_buf state_new state_max save_scratch pending_input
  *   gba_audio gba_audio_frames gba_channel_volume channel_names
- *   due horizon dma_go apu_owed waits loop_seen round_ cpu_busy bios_running
- *   cpu_stalled dma_rom dma_edge branched cur_addr layer obj_prio obj_semi
+ *   due horizon dma_go settling apu_owed waits loop_seen round_ cpu_busy
+ *   bios_running cpu_stalled dma_rom dma_edge branched cur_addr layer obj_prio obj_semi
  *   obj_window any_semi any_window top second top_id second_id shown history
  *   debug_regs gba_framebuffer oc_percent oc_frac
  */
@@ -82,6 +83,7 @@ static const EmuInfo info = {
 static u8 *rom_buf, *bios_buf;
 static u32 loaded;
 static u32 rom_hash[2];
+static u32 normal_speed;                /* a game that never runs overclocked */
 static u32 bios_sum;            /* 0: the built-in replacement */
 static u32 cart_save_type, cart_gpio;
 static u32 pending_input;
@@ -176,6 +178,8 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     save_detect();
     cart_save_type = g.save_type;
     cart_gpio = gpio_cart_features(rom_buf, size);
+    normal_speed = memcmp(rom_buf + 0xAC, "AI3", 3) == 0;       /* Iridion 3D */
+    if (normal_speed) oc_percent = 100;
     state_max = emu_state_size_for((u32)sizeof(GBA) + (u32)sizeof rom_hash + 4, 3)
         + emu_layout_room();
     state_buf = (u8 *)emu_alloc(state_max);
@@ -233,9 +237,13 @@ static u32 gba_buttons(u32 b) {
  * as each frame starts. Pausing everything but the CPU once a frame for
  * the extra time instead (as the NES and Game Boy cores do) left Kim
  * Possible 2 with a looped list and a crash. Games that time themselves
- * by the CPU can behave differently. */
+ * by the CPU can behave differently.
+ *
+ * Iridion 3D always runs at normal speed. It keeps one DMA channel for the
+ * picture's lines and copies with it as well, and when faster it sometimes
+ * starts a copy while the channel is taken, and waits for ever. */
 EMU_EXPORT void emu_set_overclock(u32 percent) {
-    oc_percent = percent < 100 ? 100 : percent > 400 ? 400 : percent;
+    oc_percent = percent < 100 || normal_speed ? 100 : percent > 400 ? 400 : percent;
 }
 
 /* A frame ends when V-Blank starts (or after two frames' time, if the

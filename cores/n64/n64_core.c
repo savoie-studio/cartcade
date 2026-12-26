@@ -207,12 +207,14 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     state_new = (N64 *)emu_alloc(sizeof(N64));
     if (!state_buf || !state_new) return emu_fail(EMU_ERR_MEMORY, "Out of memory.");
     cart_find_save();
-    /* Donkey Kong 64, Off Road Challenge, Goin' Quackers and Nagano Winter
-     * Olympics '98: see emu_set_overclock. */
+    /* Donkey Kong 64, Off Road Challenge, Goin' Quackers, Starshot,
+     * Nagano Winter Olympics '98 and Milo's Astro Lanes: see emu_set_overclock. */
     n64_whole_fields = overclock_waits = rom[0x3C ^ 3] == 'D' && rom[0x3D ^ 3] == 'O';
     overclock_cost = (rom[0x3C ^ 3] == 'O' && rom[0x3D ^ 3] == 'F')
-            || (rom[0x3C ^ 3] == 'D' && rom[0x3D ^ 3] == 'Q') ? 32
-        : rom[0x3C ^ 3] == 'H' && rom[0x3D ^ 3] == '5' ? 21 : 8;
+            || (rom[0x3C ^ 3] == 'D' && rom[0x3D ^ 3] == 'Q')
+            || (rom[0x3C ^ 3] == 'S' && rom[0x3D ^ 3] == 'C') ? 32
+        : (rom[0x3C ^ 3] == 'H' && rom[0x3D ^ 3] == '5')
+            || (rom[0x3C ^ 3] == 'B' && rom[0x3D ^ 3] == 'R') ? 21 : 8;
     power_on(1);
     pak_format();
     if (cart_flash) memset(g.save, 0xFF, cart_flash);
@@ -279,8 +281,13 @@ static u32 pad_bits(u32 b) {
  * happens from about 30 pictures a second, and a marked animation doesn't tell
  * Donald's script that it has ended. After the talk with Gyro at the start,
  * where the console draws 20, he then stood still for good, from 125% on.
+ * Starshot does too: two of its threads change its count of unfinished
+ * pictures with nothing to keep them apart, and in 3 of 20 runs at 150% a
+ * step was lost and it waited for ever, with the screen black.
  * Nagano Winter Olympics '98 goes up to 150%: past that its sound program can
- * lose its place and stop. */
+ * lose its place and stop. So does Milo's Astro Lanes: it adds sparks with
+ * every step it draws and stops with "MINI OUT" when it has 299 of them. The
+ * most seen is 86 at normal speed, 132 at 150% and 299 at 200%. */
 EMU_EXPORT void emu_set_overclock(u32 percent) {
     percent = percent < 100 ? 100 : percent > 400 ? 400 : percent;
     cost_wanted = (s32)((3200 + percent / 2) / percent);

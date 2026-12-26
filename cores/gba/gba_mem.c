@@ -56,6 +56,12 @@ static inline u32 mem_cycles(u32 addr, u32 width, u32 seq) {
  * `due` is 0 between frames and `horizon` follows from the state. */
 static u32 due, horizon, dma_go;
 u32 oc_percent = 100, oc_frac;
+/* Something the CPU began takes effect within a few cycles: a transfer about
+ * to start, an interrupt on its way. The overclock waits meanwhile, or the CPU
+ * gets further than on the console: Golden Sun 2 and both Mario sports games
+ * have DMA copy code to the stack and jump into it, and would arrive before
+ * the copy. Follows from the state, like horizon. */
+static u32 settling;
 u32 bios_running;
 u32 loop_seen;                      /* see "Waiting loops" below */
 static void timers_run(u32 cycles);
@@ -99,13 +105,15 @@ void time_plan(void) {
     horizon = ppu_next_event();
     if (g.wake_hist != wake_wanted() || (!cpu_stalled && g.irq_hist != irq_wanted())) horizon = 1;
     if (g.if_next) horizon = 1;
+    settling = horizon == 1;
     dma_go = 0;
     for (i = 0; i < 4; i++) {
         GBATimer *t = &g.timer[i];
+        if (g.dma[i].pending) settling = 1;
         if (g.dma[i].pending == 1) dma_go |= 1u << i;
         else if (g.dma[i].pending && g.dma[i].pending - 1u < horizon)
             horizon = g.dma[i].pending - 1u;
-        if (t->written) horizon = 1;
+        if (t->written) horizon = settling = 1;
         if (!(t->cnt & 0x80) || (i && (t->cnt & 0x04))) continue;
         if (i < 2 || (t->cnt & 0x40) || (i < 3 && (g.timer[i + 1].cnt & 0x84) == 0x84)) {
             u32 c = t->hold + ((0x10000u - t->counter) << timer_shift[t->cnt & 3]) - t->sub;
@@ -189,7 +197,7 @@ static u32 prefetch_stop(void) {
 /* The CPU's time, as against DMA's. */
 static void cpu_tick(u32 n) {
     prefetch_run(n);
-    if (oc_percent > 100) {             /* overclock: the CPU's time shrinks */
+    if (oc_percent > 100 && !settling) {    /* overclock: the CPU's time shrinks */
         oc_frac += n * 100;
         n = oc_frac / oc_percent;
         oc_frac -= n * oc_percent;

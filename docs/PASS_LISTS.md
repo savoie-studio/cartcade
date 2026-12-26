@@ -9,6 +9,8 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **auto** Save states kept from earlier versions still load.
 - **auto** The player in a real browser: loading, saves, states, keys, backup, cheats, extras.
 - **auto** `audio.mjs`: the sound sent to the sound card holds no invalid or missing sample, at six pairs of rates.
+- **auto** `overclock_rules.mjs`: with the CPU overclock on, code that DMA copies is in place before the CPU jumps to it (Game Boy Advance), and a game's first 10 seconds go exactly as at normal speed (NES, Super Nintendo).
+- **by hand** Every game of the library with the CPU overclock against normal speed, with the same button presses: a minute at 200% (NES, Super Nintendo and Game Boy Advance at 150% too), a minute and a half at both on the Nintendo 64. In these runs no game stops any more only because of it.
 - **by hand** A run over a library of games with `tests/game_smoke.mjs`: every licensed game loads or is refused by name, and every flagged game is looked at.
 
 ## NES
@@ -50,7 +52,7 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **auto** A second one (`n64_gbpak.mjs`): the Transfer Pak's power, banks, saves and clock with four kinds of Game Boy chip, what a save state keeps of it, and a motor in each controller.
 - **auto** Drawing four pixels at a time against one by one (`n64_draw.mjs`): 1,500 lists of random triangles and rectangles, with random settings, give the same picture, depths and ninth bits.
 - **auto** A third (`n64_sound.mjs`): sound buffers that end on and off an 8 KB boundary (Twisted Edge Extreme Snowboarding).
-- **auto** A fourth (`n64_overclock.mjs`): Donkey Kong 64's overclock waits while a timer is about to go off; every game starts at normal speed; Off Road Challenge and Goin' Quackers stay there; Nagano Winter Olympics '98 goes no faster than 150%.
+- **auto** A fourth (`n64_overclock.mjs`): Donkey Kong 64's overclock waits while a timer is about to go off; every game starts at normal speed; Off Road Challenge, Goin' Quackers and Starshot stay there; Nagano Winter Olympics '98 and Milo's Astro Lanes go no faster than 150%.
 - **auto** A fifth (`n64_whole_fields.mjs`): in Donkey Kong 64 a picture started and finished within one screen refresh ends with it; in other games it ends at once.
 - **by hand** Donkey Kong 64: the story after a new game plays through to the tree house at 100%, 150% and 200%, and with the speed changing on the way (18 runs).
 - **by hand** Donkey Kong 64: the DK Rap's music starts with its words at every overclock from 100% to 400%.
