@@ -32,8 +32,9 @@ SNES g;
  *                          the game file, and the memory map and facts
  *                          derived from it at load; checked on state load
  *   kind at sp_rom sp_size arm_rom arm_have arm_on clock_on_board arm_on_board
- *   cart_spc cart_arm
- *                          likewise, for the clocks, SPC7110 and ST018
+ *   cart_spc cart_arm snes_clock_held
+ *                          likewise, for the clocks, SPC7110 and ST018;
+ *                          snes_clock_held is a host setting (fast forward)
  *   ev_pos ev_kind
  *                          the next timing event, recomputed from g
  *   loaded state_buf state_new state_max wram_scratch pending_input info
@@ -65,7 +66,7 @@ SNES g;
  *                          test-tool output only
  * SNES_STATE_EXCLUDED:
  *   kind at sp_rom sp_size arm_rom arm_have arm_on clock_on_board arm_on_board
- *   cart_spc cart_arm rom_buf rom_data rom_len rom_hash cart_map_mode cpu_cycle
+ *   snes_clock_held cart_spc cart_arm rom_buf rom_data rom_len rom_hash cart_map_mode cpu_cycle
  *   latch_board sd_rom sd_size fw_wide nec_hz wide pc_mask rp_mask dp_mask
  *   cart_sdd1 in_hdma cart_sram cart_battery cart_pal cart_fx cart_sa1 cart_dsp
  *   cart_cx4 cart_obc1 dsp_chip dsp_select cx4_rom cx4_rom_size cx4_rom_p2
@@ -592,6 +593,10 @@ EMU_EXPORT u32 emu_advance_clock(u32 seconds) {
     rtc_advance(seconds);
     return 2;
 }
+
+/* On, the cartridge's clock stands still, for fast forward: the host moves it
+ * on by real time with emu_advance_clock instead. */
+EMU_EXPORT void emu_hold_clock(u32 on) { snes_clock_held = on != 0; }
 
 /* ---- save states: the whole machine is the SNES struct ---- */
 

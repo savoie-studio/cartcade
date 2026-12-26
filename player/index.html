@@ -307,6 +307,14 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
     <details data-tab="system" open>
       <summary>Speed</summary>
       <div class="row">
+        <label for="fast-speed">Fast forward</label>
+        <input id="fast-speed" type="range" min="2" max="10" step="1">
+        <output id="fast-speed-value" for="fast-speed"></output>
+      </div>
+      <p class="hint">How many times normal speed fast forward runs at. A game that can't go that
+        fast on this computer runs as fast as it smoothly can. Nintendo 64 games are heavy and
+        often reach only two or three times.</p>
+      <div class="row">
         <label for="overclock">CPU overclock</label>
         <select id="overclock">
           <option value="100">Off (as the console)</option>

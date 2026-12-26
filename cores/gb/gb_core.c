@@ -61,7 +61,9 @@ u8 gb_debug_snapshot[6];
  *   gb_mbc6_mem            an MBC6's RAM and flash; saved as its own part
  *   gb_tilt_x gb_tilt_y gb_camera_image
  *                          sensor input the host sets before a frame
+ *   gb_clock_held          a host setting, for fast forward
  * GB_STATE_EXCLUDED: gb_mbc6_mem gb_tilt_x gb_tilt_y gb_camera_image cart_rumble
+ *   gb_clock_held
  *   gb_rom gb_header gb_rom_size gb_rom_banks rom_buf rom_hash
  *   cart_mbc cart_cgb cart_battery cart_rtc cart_multicart cart_ram_bytes
  *   loaded save_size state_buf state_new state_max save_scratch message pending_input
@@ -500,6 +502,10 @@ EMU_EXPORT u8 *emu_camera_buffer(void) { return gb_camera_image; }
 /* Moves the cartridge's clock on by the time the game wasn't running, which
  * only the host knows. Returns 1 if the cartridge has a clock. */
 EMU_EXPORT u32 emu_advance_clock(u32 seconds) { return loaded ? gb_advance_clock(seconds) : 0; }
+
+/* On, the cartridge's clock stands still, for fast forward: the host moves it
+ * on by real time with emu_advance_clock instead. */
+EMU_EXPORT void emu_hold_clock(u32 on) { gb_clock_held = on != 0; }
 
 /* ---- Save states: the whole machine is the GB struct ---- */
 

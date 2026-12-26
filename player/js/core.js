@@ -316,6 +316,8 @@ export class Core {
   advanceClock(seconds) {
     return !!this.e.emu_advance_clock?.(Math.max(0, Math.min(0xFFFFFFFF, Math.round(seconds))));
   }
+  // On, the cartridge's clock leaves its time to advanceClock (fast forward).
+  holdClock(on) { this.e.emu_hold_clock?.(on ? 1 : 0); }
   // Whether the save ends with the clock's time in the layout Game Boy
   // emulators share (other clock cartridges answer 2).
   hasClockFooter() { return this.info.system_id === 'gb' && this.e.emu_advance_clock?.(0) === 1; }

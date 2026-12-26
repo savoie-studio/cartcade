@@ -36,13 +36,16 @@ const DEFAULTS = {
   slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
   gbModel: 0, nesRegion: 0, snesPort2: 'pad', scopeTurbo: false,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
-  nesEdges: false, panelTab: 'game', touchButtons: 'auto',
+  nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
 };
-const FAST_SPEED = 3;   // fast forward runs at three times normal speed
+// Fast forward's speeds, in times normal.
+const FAST_MIN = 2, FAST_MAX = 10;
 
 const $ = id => document.getElementById(id);
 const settings = loadSettings(DEFAULTS);
 const persist = () => saveSettings(settings);
+settings.fastSpeed = Math.max(FAST_MIN,
+  Math.min(FAST_MAX, Math.round(settings.fastSpeed) || DEFAULTS.fastSpeed));
 
 const video = new Video($('screen'));
 const audio = new Audio();
@@ -63,6 +66,7 @@ const refresh = { gaps: [], ms: 0, locked: false };
 let vsyncs = 0;
 let loading = false;           // a game or a backup is being opened
 let fast = false;
+let soundDue = 0;              // ms of sound to play, in fast forward
 let tvView = false;            // see the big menu
 let touchView = false;         // see touch
 let touchPanel = false;        // the settings are open over the touch view
@@ -291,8 +295,14 @@ function loop(t) {
   if (!session || paused) { last = 0; return; }
   const { core } = session;
   runCartClocks(session);
-  if (Math.abs(Date.now() - session.clockAt) > 2000) syncClock();
-  else session.clockAt = Date.now();
+  const behind = Date.now() - session.clockAt;
+  if (Math.abs(behind) > 2000) syncClock();
+  else if (!fast || behind < 0) session.clockAt = Date.now();
+  // In fast forward the cartridge's clock follows real time, second by second.
+  else if (behind >= 1000) {
+    core.advanceClock(1);
+    session.clockAt += 1000;
+  }
   const dt = last ? Math.min(250, t - last) : 0;
   last = t;
   if (dt > 4 && dt < 50) {
@@ -306,7 +316,7 @@ function loop(t) {
   }
   // How many frames are due: by counting refreshes where the game's rate fits
   // the display's, else by the clock.
-  const speed = fast ? FAST_SPEED : 1;
+  const speed = fast ? settings.fastSpeed : 1;
   const frameMs = 1000 / (core.fps * speed);
   const every = refresh.ms ? Math.round(frameMs / refresh.ms) : 0;
   // Locks within 0.5% (what the sound can absorb); unlocks past 0.8%.
@@ -326,8 +336,13 @@ function loop(t) {
     due = Math.floor(acc / frameMs);
     acc -= due * frameMs;
   }
+  // Fast forward takes at most two thirds of each refresh, so a speed the
+  // computer can't reach costs speed, not pictures or sound.
+  const began = performance.now();
+  const budget = Math.min(refresh.ms || 16, 16) * 0.66;
+  soundDue = fast ? Math.min(soundDue + dt, 100) : 0;
   let ran = 0;
-  while (ran < due && ran < 4 * speed) {
+  while (ran < due && ran < 4 * speed && !(fast && ran && performance.now() - began > budget)) {
     const masks = input.poll(core.info.system_id, core.info.ports);
     masks.forEach((mask, port) => core.setInput(port, mask & core.info.buttons & ~STICK_BITS));
     if (core.info.buttons & STICK_BITS)
@@ -342,9 +357,12 @@ function loop(t) {
     if (session.extras.rumble) shaking.forEach((most, port) => {
       shaking[port] = Math.max(most, core.rumble(port));
     });
-    // In fast forward only every third frame's sound is played, so sound
-    // keeps its normal rate (and pitch) and its queue doesn't overflow.
-    if (!fast || meter.frames % FAST_SPEED === 0) audio.push(core.audio(), core.info.audio_rate);
+    // In fast forward only as many frames are heard as real time has room
+    // for, so sound keeps its pitch and its queue neither fills nor empties.
+    if (!fast || soundDue >= 1000 / core.fps) {
+      audio.push(core.audio(), core.info.audio_rate);
+      soundDue -= 1000 / core.fps;
+    }
     ran++;
     meter.frames++;
   }
@@ -388,8 +406,8 @@ function showSpeed() {
   let text = '';
   if (session && !paused) {
     if (fast) {
-      const slow = meter.pct < 95 ? ` (${Math.round(meter.pct * FAST_SPEED)}% speed)` : '';
-      text = `Fast forward ×${FAST_SPEED}${slow}`;
+      const { fastSpeed } = settings, real = (meter.pct / 100 * fastSpeed).toFixed(1);
+      text = `Fast forward ×${meter.pct < 95 ? `${real} (set to ×${fastSpeed})` : fastSpeed}`;
     } else if (meter.pct < 95) text = `Running at ${Math.round(meter.pct)}% speed`;
   }
   badge.hidden = !text;
@@ -407,6 +425,7 @@ function showSound() {
 function setFast(on) {
   if (!session) return;
   fast = on;
+  session.core.holdClock(on);
   resetMeter();
   updateUi();
 }
@@ -1618,6 +1637,19 @@ function initSettingsUi() {
       : 'CPU overclock off.', 'ok');
   };
 
+  const ff = $('fast-speed');
+  const showFast = () => {
+    ff.value = String(settings.fastSpeed);
+    $('fast-speed-value').textContent = `×${settings.fastSpeed}`;
+  };
+  showFast();
+  ff.oninput = () => {
+    settings.fastSpeed = +ff.value; persist();
+    showFast();
+    applyHotkeys();
+    if (fast) resetMeter();
+  };
+
   // Said after a choice of console, if a game it matters for is running.
   const RESTART_NOTE = ' Press Power cycle to restart this game on it; save in the game first.';
   const gbm = $('gb-model');
@@ -1977,7 +2009,7 @@ function applyHotkeys() {
     run: () => { if (!menu.view || a.id === 'menu') a.run(); } }));
   const name = id => keysName(shortcutFor(ACTIONS.find(a => a.id === id)).keys);
   $('pause').title = `Pause or resume (${name('pause')})`;
-  $('fast').title = `Run at ${FAST_SPEED}× speed until pressed again (${name('fast')})`;
+  $('fast').title = `Run at ${settings.fastSpeed}× speed until pressed again (${name('fast')})`;
   $('state-save').title = name('save');
   $('state-load').title = name('load');
   $('quick-save').title = `Save state to the chosen slot (${name('save')})`;
@@ -2860,7 +2892,12 @@ function menuRows() {
           slot.value = String(settings.slot);
           persist();
         } },
-      { label: 'Fast forward', value: fast ? 'On' : 'Off', run: done(() => setFast(!fast)) });
+      { label: 'Fast forward', value: fast ? 'On' : 'Off', run: done(() => setFast(!fast)) },
+      { label: 'Fast forward speed', value: `×${settings.fastSpeed}`, change: by => {
+        const range = $('fast-speed');
+        range.value = String(settings.fastSpeed + by);
+        range.dispatchEvent(new Event('input'));
+      } });
   }
   if (!session || !session.handheld) preset(session ? 'Picture' : 'Picture, TV consoles', 'tv');
   if (!session || session.handheld) preset(session ? 'Picture' : 'Picture, handhelds', 'handheld');

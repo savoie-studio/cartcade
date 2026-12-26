@@ -206,6 +206,7 @@ void rom_map_clear(void);              /* the ROM banks may have changed */
 void gb_reset_io(void);
 void gb_boot_done(void);              /* the boot ROM switched itself off */
 void gb_set_buttons(u8 pressed);
+extern u32 gb_clock_held;               /* the host keeps the clock (fast forward) */
 u32  gb_advance_clock(u32 seconds);     /* 0 if the cartridge has no clock */
 /* gb_sgb.c */
 extern Sgb sgb;

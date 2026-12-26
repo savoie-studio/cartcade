@@ -592,7 +592,7 @@ void chip_tick(u32 dots) {
             g.cam_reg[0] &= 6;
         }
     }
-    if (g.mbc != MBC_HUC3 && g.mbc != MBC_TAMA5) return;
+    if (gb_clock_held || (g.mbc != MBC_HUC3 && g.mbc != MBC_TAMA5)) return;
     g.rtc_dots += dots;
     if (g.rtc_dots < GB_CLOCK) return;
     g.rtc_dots -= GB_CLOCK;

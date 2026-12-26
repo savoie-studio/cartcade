@@ -344,6 +344,7 @@ void rtc_setup(u32 kind, u32 offset);
 u32  rtc_kind(void);
 void rtc_clock(u32 master_cycles);
 void rtc_advance(u32 seconds);
+extern u32 snes_clock_held;             /* the host keeps the clock (fast forward) */
 u8   rtc_read(u32 reg);                 /* $2800-$2801 or $4840-$4842 */
 void rtc_write(u32 reg, u8 v);
 u32  rtc_state_ok(const Rtc *s);

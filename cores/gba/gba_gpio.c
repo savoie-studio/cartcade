@@ -124,11 +124,13 @@ u32 gpio_advance_clock(u32 seconds) {
     return 1;
 }
 
+u32 gba_clock_held;
+
 /* Time for the clock and the motor (pin 3). */
 void gpio_run(u32 cycles) {
     if ((g.gpio_features & GPIO_RUMBLE) && (g.gpio_data & g.gpio_dir & 8))
         g.rumble_cycles += cycles;
-    if (!(g.gpio_features & GPIO_RTC)) return;
+    if (gba_clock_held || !(g.gpio_features & GPIO_RTC)) return;
     g.rtc_cycles += cycles;
     while (g.rtc_cycles >= GBA_CLOCK) { g.rtc_cycles -= GBA_CLOCK; clock_second(); }
 }

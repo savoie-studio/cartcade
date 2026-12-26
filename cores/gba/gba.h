@@ -260,6 +260,7 @@ static inline u32 io32(u32 off) { return (u32)io16(off) | (u32)io16(off + 2) << 
 /* gba_gpio.c */
 u32 gpio_cart_features(const u8 *rom, u32 size);
 void gpio_run(u32 cycles);
+extern u32 gba_clock_held;              /* the host keeps the clock (fast forward) */
 u32  gpio_advance_clock(u32 seconds);   /* 0 if the cartridge has no clock */
 u32 gpio_readable(u32 addr);
 u32 gpio_read16(u32 addr);

@@ -34,6 +34,7 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  *   redraw_from            a line being redrawn; none between frames
  *   gba_light gba_tilt_x gba_tilt_y gba_spin
  *                          the host's sensor input
+ *   gba_clock_held         a host setting, for fast forward
  *   loaded state_buf state_new state_max save_scratch pending_input
  *                          adapter bookkeeping, buffers, and input the host
  *                          sets before every frame
@@ -56,7 +57,7 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  *                          scratch buffers within one line or one BIOS call
  *   debug_regs             test-tool output only
  * GBA_STATE_EXCLUDED: gba_rom gba_rom_size gba_rom_mask rom_buf rom_hash
- *   normal_speed
+ *   normal_speed gba_clock_held
  *   cart_locked cart_prints gba_bios gba_bios_real bios_buf bios_sum sin_table
  *   cart_save_type cart_gpio gba_light gba_tilt_x gba_tilt_y gba_spin redraw_from
  *   loaded state_buf state_new state_max save_scratch pending_input
@@ -318,6 +319,10 @@ EMU_EXPORT u32 emu_rumble(void) {
 /* Moves the cartridge's clock on by the time the game wasn't running, which
  * only the host knows. Returns 1 if the cartridge has a clock. */
 EMU_EXPORT u32 emu_advance_clock(u32 seconds) { return loaded ? gpio_advance_clock(seconds) : 0; }
+
+/* On, the cartridge's clock stands still, for fast forward: the host moves it
+ * on by real time with emu_advance_clock instead. */
+EMU_EXPORT void emu_hold_clock(u32 on) { gba_clock_held = on != 0; }
 
 /* ---- Save states: the whole machine is the GBA struct ---- */
 

@@ -318,8 +318,10 @@ static void rtc_second(void) {
     rtc_set(0, 4, (u8)((dh & 0xC0) | (d >> 8)));
 }
 
+u32 gb_clock_held;
+
 static void rtc_tick(u32 dots) {
-    if (rtc_get(0, 4) & 0x40) return;            /* halted */
+    if (gb_clock_held || (rtc_get(0, 4) & 0x40)) return;            /* or halted */
     g.rtc_dots += dots;
     if (g.rtc_dots < GB_CLOCK) return;
     g.rtc_dots -= GB_CLOCK;

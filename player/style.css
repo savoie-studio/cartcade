@@ -197,6 +197,7 @@ details.other-tab { display: none; }
 .gb-slot .hint { margin: 0 0 8px; overflow-wrap: anywhere; }
 #lib-pick { margin: 0 0 8px; font-weight: 600; }
 .row input[type="range"] { flex: 1 1 120px; min-width: 80px; }
+.row > output { min-width: 28px; text-align: right; font-variant-numeric: tabular-nums; }
 .row > .hint { margin: 0; flex: 1 1 150px; }
 
 .hint { color: var(--muted); font-size: 12.5px; line-height: 1.45; margin: 6px 0 0; }

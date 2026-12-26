@@ -189,6 +189,17 @@ const checks = [
       .textContent.startsWith('Fast forward');
     $('fast').click(); await sleep(100);
     return on && $('fast').getAttribute('aria-pressed') === 'false';`],
+  ['fast forward runs at the speed the slider says', `
+    const slide = v => {
+      $('fast-speed').value = v; $('fast-speed').dispatchEvent(new Event('input'));
+    };
+    slide(5); $('fast').click(); await sleep(1300);
+    const badge = $('speed-badge').textContent, label = $('fast-speed-value').textContent;
+    const title = $('fast').title;
+    $('fast').click(); slide(3);
+    // A busy computer may fall short; the badge then says of what.
+    return /^Fast forward ×(5$|.*set to ×5)/.test(badge) && label === '×5' &&
+      title.includes('5×');`],
   ['a player key can be changed, and works', `
     const row = () => [...$('hotkey-table')
       .rows].find(r => r.cells[0].textContent === 'Pause or resume');
@@ -954,7 +965,7 @@ async function backupChecks(send) {
     gbModel: 2, nesRegion: 2,
       snesPort2: 'scope', scopeTurbo: true, tiltMouse: true, rumble: false, light: 200,
       tvCable: 'composite', panelTab: 'system', touchButtons: 'off',
-      ghosting: true, runAhead: 2, nesEdges: true,
+      ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
       n64Paks: { 'n64:made-up': 'rumble' },
@@ -1038,10 +1049,10 @@ async function backupChecks(send) {
       $('gb-model').value,
       $('nes-region').value, $('mute').checked, $('integer-scale').checked, $('trim-edges').checked,
       $('scope-turbo').checked, $('run-ahead').value, $('tv-cable').value, $('ghosting').checked,
-      $('nes-edges').checked, $('slot').value, $('panel').hidden];
+      $('nes-edges').checked, $('slot').value, $('panel').hidden, $('fast-speed').value];
     if (JSON.stringify(shown) !== JSON.stringify([want.filter, want.handheldFilter,
       want.audioFilter, '150', '2', '2', true, true, true,
-      true, '2', 'composite', true, true, '3', true])) throw new Error(JSON.stringify(shown));
+      true, '2', 'composite', true, true, '3', true, '6'])) throw new Error(JSON.stringify(shown));
     $('test-system').click(); await sleep(900);
     const slot = !$('slot').options[2].text.includes('empty'),
       save = $('status').textContent.includes('Game save restored');

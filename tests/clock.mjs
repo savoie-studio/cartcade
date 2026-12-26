@@ -111,6 +111,24 @@ assert.ok(blank.saveRam().every(b => b === 0), 'a save without a clock gets no t
 assert.equal((await boot('gba', rom('gba-sram'))).advanceClock(9), false, 'no clock in this one');
 assert.equal((await boot('snes', rom('snes'))).advanceClock(9), false, 'a core without clocks');
 
+// ---- fast forward: the player keeps the time, and the clock leaves it be
+setGb(gb, [1, 2, 3, 4]);
+gb.holdClock(true);
+frames(gb, 180);
+assert.deepEqual(getGb(gb), [1, 2, 3, 4], 'a held clock stands still');
+gb.advanceClock(1);
+assert.deepEqual(getGb(gb), [1, 2, 3, 5], 'and moves when told');
+gb.holdClock(false);
+frames(gb, 121);
+assert.deepEqual(getGb(gb), [1, 2, 3, 7], 'and runs again');
+setGba(gba, eve);
+gba.holdClock(true);
+frames(gba, 180);
+assert.equal(getGba(gba), eve, 'the same on the Game Boy Advance');
+gba.holdClock(false);
+frames(gba, 121);
+assert.equal(getGba(gba), eve + 2000);
+
 // ---- the time a state carries
 const state = gba.saveState(), hash = 'ab'.repeat(32),
   tagged = tagState(state, hash, 1766000000123);

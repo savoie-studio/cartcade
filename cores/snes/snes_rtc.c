@@ -95,8 +95,11 @@ static u32 stopped(void) {
     return kind == RTC_EPSON && ((digits()[E_F] & 3) || (digits()[E_D] & 1));
 }
 
+u32 snes_clock_held;
+
 /* Counts master cycles, and adds a second when one is full. */
 void rtc_clock(u32 master_cycles) {
+    if (snes_clock_held) return;
     K.time += master_cycles;
     if (K.time < g.master) return;
     K.time -= g.master;
@@ -106,7 +109,11 @@ void rtc_clock(u32 master_cycles) {
 }
 
 /* The host's emu_advance_clock. */
-void rtc_advance(u32 seconds) { if (seconds && !stopped()) add_time(seconds); }
+void rtc_advance(u32 seconds) {
+    if (!seconds || stopped()) return;
+    add_time(seconds);
+    if (kind == RTC_EPSON) K.wrap = 1;
+}
 
 /* A save can hold any bytes, so the digits are cut to four bits; a clock
  * that never ran says so (LOST) and starts on 1 January. */
