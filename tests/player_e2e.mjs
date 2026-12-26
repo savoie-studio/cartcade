@@ -10,6 +10,7 @@
 // Usage: node tests/player_e2e.mjs [player|dist]   (default: both)
 import { samples } from './state_samples.mjs';
 import { buildRom as nintendo64 } from './n64_synthetic_rom.mjs';
+import { buildRom as virtualBoy } from './vb_synthetic_rom.mjs';
 import { buildRom as pakCheck } from './n64_gbpak.mjs';
 import { makeBios, makeDisk } from './made_disk.mjs';
 import { spawn } from 'node:child_process';
@@ -633,6 +634,42 @@ async function dropChecks(send) {
         four.endsWith(',false,true') && pad.endsWith(',false,false')))
         throw new Error(JSON.stringify({ own, four, pad, again, closed }));
       return true;`);
+    await check('a Virtual Boy game: both D-pads, its views and color', `
+      const rom = Uint8Array.from(atob('${Buffer.from(virtualBoy()).toString('base64')}'),
+        c => c.charCodeAt(0));
+      const kept = WebAssembly.instantiate; let e;
+      WebAssembly.instantiate = async (...x) => {
+        const r = await kept.apply(WebAssembly, x);
+        e = (r.instance || r).exports;
+        return r;
+      };
+      const dt = new DataTransfer(); dt.items.add(new File([rom], 'made up.vb'));
+      $('stage').dispatchEvent(new DragEvent('drop',
+        { dataTransfer: dt, bubbles: true, cancelable: true }));
+      await sleep(1200);
+      WebAssembly.instantiate = kept;
+      const kept2 = () => JSON.parse(localStorage.getItem('multi-emu-settings'));
+      // the color of a dot both eyes light
+      const dot = () => [...new Uint8Array(e.memory.buffer,
+        e.emu_video_buffer() + 53 * e.emu_video_pitch() + 108 * 4, 3)].map(v => +(v > 0)).join('');
+      const got = { loaded: $('status').textContent, rows: $('mapping').rows.length,
+        right: $('mapping').textContent.includes('Right pad up') };
+      for (const k of ['ArrowLeft', 'KeyI', 'KeyX']) key(window, k);
+      await sleep(200);
+      got.pad = new DataView(e.memory.buffer).getUint32(e.emu_ram_find(0x05000008), true)
+        .toString(16);
+      for (const k of ['ArrowLeft', 'KeyI', 'KeyX']) key(window, k, 'keyup');
+      $('pause').click(); await sleep(100);
+      got.dots = [dot()];
+      set('vb-color', 'ffffff'); got.dots.push(dot());
+      set('vb-view', '2'); got.dots.push(dot(), $('vb-color').disabled);
+      set('vb-view', '3'); got.dots.push(e.emu_video_width(), kept2().vbView, kept2().vbColor);
+      set('vb-view', '0'); set('vb-color', 'ff0000');
+      $('close-game').click(); await sleep(300);
+      if (!(got.loaded.startsWith('Virtual Boy: made up') && got.rows === 14 && got.right &&
+        got.pad === '246' && got.dots.join() === '100,111,111,true,768,3,ffffff'))
+        throw new Error(JSON.stringify(got));
+      return true;`);
     await check('a Nintendo 64 game: its controls and stick, its paks, saves, states and cheats', `
       const rom = Uint8Array.from(atob('${Buffer.from(nintendo64()).toString('base64')}'),
         c => c.charCodeAt(0));
@@ -1004,7 +1041,7 @@ async function backupChecks(send) {
       light: 200,
       tvCable: 'composite', panelTab: 'system', touchButtons: 'off',
       ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6,
-      fastMute: true,
+      fastMute: true, vbView: 2, vbColor: 'ffffff',
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
       n64Paks: { 'n64:made-up': 'rumble' },

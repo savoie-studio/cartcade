@@ -21,11 +21,13 @@ export const KINDS = [
   { id: 'gba', name: 'Game Boy Advance' },
   { id: 'snes', name: 'Super Nintendo' },
   { id: 'n64', name: 'Nintendo 64' },
+  { id: 'vb', name: 'Virtual Boy' },
 ];
 
 const KIND_BY_EXT = {
   nes: 'nes', fds: 'fds', gb: 'gb', gbc: 'gbc', cgb: 'gbc', gba: 'gba',
-  sfc: 'snes', smc: 'snes', z64: 'n64', n64: 'n64', v64: 'n64'
+  sfc: 'snes', smc: 'snes', z64: 'n64', n64: 'n64', v64: 'n64',
+  vb: 'vb', vboy: 'vb'
 };
 const MAX_ZIP_BYTES = 256 * 1024 * 1024;
 
@@ -60,6 +62,8 @@ export async function identify(file, name = file.name) {
       return head[0x143] === 0xC0 ? 'gbc' : kind;
     case 'gba': return head.length > 0xB2 && head[0xB2] === 0x96 ? 'gba' : null;
     case 'snes': return file.size >= 0x8000 ? 'snes' : null;   // no fixed mark to check
+    // No mark either, but every cartridge's memory doubles in size.
+    case 'vb': return file.size >= 0x400 && !(file.size & file.size - 1) ? 'vb' : null;
     case 'n64': {     // the same first word in each of the three byte orders
       const w = (head[0] << 24 | head[1] << 16 | head[2] << 8 | head[3]) >>> 0;
       return file.size >= 0x1000 && [0x80371240, 0x37804012, 0x40123780].includes(w) ? 'n64' : null;

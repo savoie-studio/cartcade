@@ -42,6 +42,7 @@ These can be called between frames at any point:
 - `emu_set_region(which)`, for a console sold at two speeds whose games don't always say which they are for (the NES): 0 as the game's file says, 1 for 60 Hz, 2 for 50 Hz. It takes effect at the next load or power cycle, and `emu_info`'s frame rate changes with it. Save states load on either
 - the optional cartridge extras: `emu_cart_extras()` says what the cartridge has (1 tilt sensor, 2 gyro sensor, 4 motor, 8 camera, 16 light sensor). Before a frame, `emu_set_tilt(x, y, spin)` gives how the console is held (1024 is 1 g, or full twist) and `emu_set_light(level)` the light; after it, `emu_rumble()` is how much of the frame the motor ran (0 to 255). `CameraFeed` in `player/js/extras.js` fills the camera's picture.
 
+- `emu_set_view(which, rgb)`, for a console with a picture for each eye (the Virtual Boy): 0 the left eye's, 1 the right eye's, 2 both in one for red and cyan glasses, 3 side by side, 4 side by side with the eyes swapped. `rgb` is the brightest dot's color, 0xRRGGBB. A host setting, and the video buffer changes at once.
 - `emu_set_stick(port, x, y)`, for a system with an analog stick: -80 to 80, right and up positive, before each frame. Such a core sets bits 16–19 of `info.buttons`.
 - `emu_set_accessory(port, kind)`, for a console that tells what each port holds (the Nintendo 64): 0 nothing, 1 a controller, 2 one with a Controller Pak (port 1 only), 3 one with a Rumble Pak, 4 one with a Transfer Pak. A host setting, not part of save states. `emu_port_rumble(port)` then stands in for `emu_rumble()`.
 - the Game Boy cartridge in a port's Transfer Pak: write the game to `emu_gb_cart_buffer(port, size)`, then `emu_gb_cart_load(port, size)` puts it in (size 0 takes it out). Its save is at `emu_gb_cart_save(port)`, `emu_gb_cart_save_size(port)` bytes, laid out as the Game Boy core's; `emu_gb_cart_advance(port, seconds)` moves its clock on. The cartridge and its save are the host's, not part of save states.
@@ -55,7 +56,7 @@ These can be called between frames at any point:
 
 ## Input
 
-Every system uses one shared virtual controller with 12 buttons: Up, Down, Left, Right, A, B, X, Y, L, R, Start and Select. These are bits 0–11, in that order. Bits 12–15 are the Nintendo 64's C buttons (up, down, left, right), whose Z button is X. Bits 16–19 only say that there is an analog stick; the player gives its position with `emu_set_stick`. `info.buttons` says which of them the system has. Controller mapping in the player targets these virtual buttons, so a mapping works the same way for every system.
+Every system uses one shared virtual controller with 12 buttons: Up, Down, Left, Right, A, B, X, Y, L, R, Start and Select. These are bits 0–11, in that order. Bits 12–15 are the Nintendo 64's C buttons (up, down, left, right), whose Z button is X, or the Virtual Boy's right D-pad. Bits 16–19 only say that there is an analog stick; the player gives its position with `emu_set_stick`. `info.buttons` says which of them the system has. Controller mapping in the player targets these virtual buttons, so a mapping works the same way for every system.
 
 ## Save states
 

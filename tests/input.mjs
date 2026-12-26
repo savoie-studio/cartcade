@@ -89,6 +89,14 @@ pads = []; input.keys.add('ArrowUp'); input.keys.add('ArrowRight');
 }
 check(names(input.poll('gb', 1)[0]) === 'UP+RIGHT', 'and the D-pad elsewhere');
 input.keys.clear();
+// The Virtual Boy: two D-pads, the right one on the right stick.
+const vb = (held, axes) => { pads = [pad(held, axes)]; return names(input.poll('vb', 1)[0]); };
+check(vb([1, 12, 6], [0, 0, 0, 0.9]) === 'UP+A+L+CDOWN', 'both D-pads, A and L',
+  vb([1, 12, 6], [0, 0, 0, 0.9]));
+check(vb([2, 3], [-0.9, 0]) === 'LEFT', 'the left stick is the left D-pad', vb([2, 3], [-0.9, 0]));
+pads = []; input.keys.add('KeyI'); input.keys.add('ArrowRight');
+check(names(input.poll('vb', 1)[0]) === 'RIGHT+CUP', 'and on the keyboard');
+input.keys.clear();
 // All the way round, the stick reaches far enough and points the right way.
 for (let i = 0; i < 360; i++) {
   const a = i * Math.PI / 180, s = stickValue(Math.max(0, Math.sin(a)), Math.max(0, -Math.sin(a)),

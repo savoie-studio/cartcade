@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROM_NAMES, buildRom } from './nes_synthetic_roms.mjs';
 import { buildRom as nintendo64 } from './n64_synthetic_rom.mjs';
+import { buildRom as virtualBoy } from './vb_synthetic_rom.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -67,4 +68,5 @@ export const samples = () => [
     rom: new Uint8Array(buildRom(name)) })),
   { name: 'snes', core: 'snes', rom: superNintendo() },
   { name: 'n64', core: 'n64', rom: nintendo64(), counts: true },
+  { name: 'vb', core: 'vb', rom: virtualBoy(), counts: true },
 ];

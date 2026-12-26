@@ -102,6 +102,12 @@ fails('gba', '82001234 0063', /CodeBreaker/, 'gs');
   assert.equal(holdCode('n64', 0x8033B21E, 2, 300), '8033B21E:012C');
 }
 
+// The Virtual Boy has plain addresses only.
+assert.deepEqual(ops('vb', '05001234:0A').map(x => [x.addr, x.size, x.value]),
+  [[0x05001234, 1, 10]]);
+assert.equal(holdCode('vb', 0x05001234, 1, 10), '05001234:0A');
+fails('vb', 'SXIOPO', /isn't a code/);
+
 // ---- cheat files ----
 {
   const list = [
@@ -281,7 +287,8 @@ for (let k = 0; k + 1 < args.length; k += 2) {
   // in place, then undo it and check that the game runs on as if nothing
   // had happened.
   const plain = await instance(), patched = await instance(), pm = patched.cheatMemory();
-  const at = { nes: 0xFFF0, gb: 0x3FF0, gba: 0x08000200, snes: 0x00FFB0, n64: 0xB0006000 }[system];
+  const at = { nes: 0xFFF0, gb: 0x3FF0, gba: 0x08000200, snes: 0x00FFB0, n64: 0xB0006000,
+    vb: 0x07003000 }[system];
   assert.ok(pm.patchRom(at, 0x5A, -1), 'ROM patch refused');
   assert.ok(pm.patchRom(at, 0x5B, -1), 'second ROM patch refused');
   const state = patched.saveState();
@@ -291,7 +298,7 @@ for (let k = 0; k + 1 < args.length; k += 2) {
   assert.deepEqual(Buffer.from(patched.saveState()), Buffer.from(plain.saveState()),
     'the game ran differently after a patch was undone');
   assert.equal(pm.patchRom(system === 'gba' ? 0x02000000 : system === 'snes' ? 0x7E0000
-    : system === 'n64'
-    ? 0x80000000 : 0xC000 & (system === 'nes' ? 0 : 0xFFFF), 1, -1), 0);
+    : system === 'n64' ? 0x80000000 : system === 'vb' ? 0x05000000
+    : 0xC000 & (system === 'nes' ? 0 : 0xFFFF), 1, -1), 0);
   console.log(`PASS  ${system} ${basename(args[k + 1])}: ${blocks.length} RAM blocks, ROM patches`);
 }

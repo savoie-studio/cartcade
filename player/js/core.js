@@ -259,6 +259,10 @@ export class Core {
   // the game's file says, 1 American or Japanese, 2 European.
   setRegion(which) { this.e.emu_set_region?.(which); }
 
+  // How the Virtual Boy's two pictures are shown (VB_VIEWS in systems.js)
+  // and in what color, 0xRRGGBB. The picture changes at once.
+  setView(which, color) { this.e.emu_set_view?.(which, color); }
+
   // The Famicom Disk System's disks. Sides are numbered from 0 and -1 is an
   // empty drive. With `on`, the side a game asks for goes in by itself.
   diskSides() { return this.e.emu_disk_sides?.() ?? 0; }
@@ -283,6 +287,7 @@ export class Core {
     // the core may keep the byte at offset i of a block at i ^ swap.
     mem.swap = e.emu_ram_swapped?.() ?? 0;
     if (this.info.system_id === 'n64') mem.big = mem.aligned = true;
+    if (this.info.system_id === 'vb') mem.aligned = true;
     if (this.info.system_id === 'gba') {
       mem.aligned = true;
       // KEYINPUT, for codes that wait for a button: 0 is pressed. The bits

@@ -2,7 +2,8 @@
 // it, and provides saves, save states, controls, and video/audio filters
 // the same way for every system.
 import { Core, BIOS, tagState, stateForGame, untagState } from './core.js';
-import { SYSTEMS, systemById, GB_MODELS, NES_REGIONS, nesRegion } from './systems.js';
+import { SYSTEMS, systemById, GB_MODELS, NES_REGIONS, nesRegion, VB_VIEWS,
+  VB_COLORS } from './systems.js';
 import { CORE_INFO } from './cores.js';
 import { readGameFile, hashBytes } from './rom.js';
 import { saves, states, biosFiles, library, cheats, loadSettings, saveSettings, download, eraseAll,
@@ -39,7 +40,7 @@ const DEFAULTS = {
   diskAuto: true,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
-  fastMute: false,
+  fastMute: false, vbView: 0, vbColor: 'ff0000',
 };
 // Fast forward's speeds, in times normal.
 const FAST_MIN = 2, FAST_MAX = 10;
@@ -181,6 +182,7 @@ async function startGame({ name, bytes, system, from }) {
   applyChannelVolumes();
   core.setOverclock(settings.overclock);
   core.setDiskAuto(settings.diskAuto);
+  core.setView(settings.vbView, parseInt(settings.vbColor, 16));
   applyAccessory();
   if (core.hasPaks()) {
     paused = true;                      // not a frame before its Transfer Paks are filled
@@ -1142,7 +1144,8 @@ function applyScreen() {
   if (gl) video.filter = handheld ? settings.handheldFilter : settings.filter;
   video.lcdColors = lcd && box.checked ? lcd : null;
   video.trim = wired && settings.trimEdges;
-  video.ghosting = handheld && settings.ghosting;
+  // The Virtual Boy's lights are as quick as they come.
+  video.ghosting = handheld && id !== 'vb' && settings.ghosting;
   video.cable = wired && settings.tvCable !== 'off' ? { kind: settings.tvCable, system: id } : null;
   renderPreset('tv');
   renderPreset('handheld');
@@ -1155,7 +1158,8 @@ function applyScreen() {
 function chooseScreen() {
   const { id } = session.system;
   session.lcd = session.lcdFor();
-  session.handheld = id === 'gba' || (id === 'gb' && (settings.gbModel !== 4 || !!session.lcd));
+  session.handheld = id === 'gba' || id === 'vb' ||
+    (id === 'gb' && (settings.gbModel !== 4 || !!session.lcd));
 }
 
 // The picture settings of a group, 'tv' or 'handheld', as they are now.
@@ -1716,6 +1720,27 @@ function initSettingsUi() {
       'the European console'][settings.nesRegion];
     status(`NES games will run on ${region}.${session?.system.id === 'nes' ? RESTART_NOTE : ''}`,
       'ok');
+  };
+
+  const view = $('vb-view'), color = $('vb-color');
+  view.append(...VB_VIEWS.map((name, i) => new Option(name, i)));
+  color.append(...Object.entries(VB_COLORS).map(([rgb, name]) => new Option(name, rgb)));
+  view.value = String(settings.vbView);
+  if (view.selectedIndex < 0) view.value = '0';
+  color.value = settings.vbColor;
+  if (color.selectedIndex < 0) color.value = DEFAULTS.vbColor;
+  const showView = () => {
+    settings.vbView = +view.value;
+    settings.vbColor = color.value;
+    color.disabled = VB_VIEWS[settings.vbView].includes('glasses');   // those need red and cyan
+  };
+  showView();
+  view.onchange = color.onchange = () => {
+    showView();
+    persist();
+    if (session?.system.id !== 'vb') return;
+    session.core.setView(settings.vbView, parseInt(settings.vbColor, 16));
+    video.draw(session.core.video());
   };
 
   $('device2').onchange = () => {
@@ -2582,7 +2607,8 @@ new ResizeObserver(() => video.redraw()).observe(screenEl);
 const lib = { folders: [], files: new Map(), kind: 'all', shown: 0, list: [], pausedGame: false,
   pick: null };
 const LIB_PAGE = 300;
-const KIND_SHORT = { nes: 'NES', gb: 'GB', gbc: 'GBC', gba: 'GBA', snes: 'SNES', n64: 'N64' };
+const KIND_SHORT = { nes: 'NES', gb: 'GB', gbc: 'GBC', gba: 'GBA', snes: 'SNES', n64: 'N64',
+  vb: 'VB' };
 const canPickFolder = typeof window.showDirectoryPicker === 'function';
 $('lib-add').hidden = !canPickFolder;
 $('lib-add-label').hidden = canPickFolder;

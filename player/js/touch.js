@@ -12,6 +12,7 @@ const BOTH = 1.35;            // the second nearest counts too up to this much f
 const PAD_MIDDLE = 0.16;      // the middle of the D-pad that presses nothing
 const DIAGONAL = 0.42;        // how far off an axis is a diagonal
 
+const PAD_NAMES = new Set(['UP', 'DOWN', 'LEFT', 'RIGHT']);
 const LABEL = { START: 'Start', SELECT: 'Select',
   CUP: '▲', CDOWN: '▼', CLEFT: '◀', CRIGHT: '▶' };
 const SPOKEN = { CUP: 'C up', CDOWN: 'C down', CLEFT: 'C left', CRIGHT: 'C right' };
@@ -59,7 +60,8 @@ export class TouchPad {
     if (key === this.made) return;
     this.made = key;
     this.release();
-    const has = n => names.includes(n), n64 = systemId === 'n64';
+    const has = n => names.includes(n), n64 = systemId === 'n64',
+      vb = systemId === 'vb';
     const button = (name, className) => {
       const el = document.createElement('div');
       el.className = `tp-button ${className} tp-${name.toLowerCase()}`;
@@ -75,7 +77,9 @@ export class TouchPad {
       return el;
     };
     const some = (list, className) => list.filter(has).map(n => button(n, className));
-    this.dpad = group('tp-dpad', group('tp-bar'), group('tp-bar tp-across'));
+    const pad = () => group('tp-dpad', group('tp-bar'), group('tp-bar tp-across'));
+    this.dpad = pad();
+    this.rightPad = vb ? pad() : null;   // stands for the C buttons
     this.knob = group('tp-knob');
     this.stick = has('STICKUP') ? group('tp-stick', this.knob) : null;
     const face = some(['A', 'B', ...(n64 ? [] : ['X', 'Y'])], 'tp-round');
@@ -83,9 +87,9 @@ export class TouchPad {
       'tp-wide')), this.stick, this.dpad, ...some(['SELECT'], 'tp-small'));
     const right = group('tp-side tp-right', group('tp-top', ...some(['R'], 'tp-wide')),
       n64 && group('tp-c', ...some(['CUP', 'CDOWN', 'CLEFT', 'CRIGHT'], 'tp-round tp-little')),
-      group(face.length > 2 ? 'tp-face tp-four' : 'tp-face', ...face),
+      this.rightPad, group(face.length > 2 ? 'tp-face tp-four' : 'tp-face', ...face),
       ...some(['START'], 'tp-small'));
-    this.root.classList.toggle('tp-n64', n64);
+    this.root.classList.toggle('tp-n64', n64 || vb);
     this.root.replaceChildren(left, right);
   }
 
@@ -104,7 +108,7 @@ export class TouchPad {
       return ev.clientX > r.left - slack && ev.clientX < r.right + slack &&
         ev.clientY > r.top - slack && ev.clientY < r.bottom + slack;
     };
-    const kind = inside(this.stick) ? 'stick' : inside(this.dpad) ? 'dpad' : 'buttons';
+    const kind = ['stick', 'dpad', 'rightPad'].find(k => inside(this[k])) ?? 'buttons';
     this.fingers.set(ev.pointerId, { kind, names: [], x: 0, y: 0 });
     this.#move(ev);
   }
@@ -120,10 +124,11 @@ export class TouchPad {
       });
       f.names = buttonsAt(ev.clientX, ev.clientY, boxes);
     } else {
-      const r = (f.kind === 'stick' ? this.stick : this.dpad).getBoundingClientRect();
+      const r = this[f.kind].getBoundingClientRect();
       const x = (ev.clientX - r.left) / r.width * 2 - 1,
         y = (ev.clientY - r.top) / r.height * 2 - 1;
       if (f.kind === 'dpad') f.names = padDirections(x, y);
+      else if (f.kind === 'rightPad') f.names = padDirections(x, y).map(n => 'C' + n);
       else { const far = Math.max(1, Math.hypot(x, y)); f.x = x / far; f.y = y / far; }
     }
     this.#send();
@@ -138,8 +143,9 @@ export class TouchPad {
     this.input.setTouch(names, stick.x, -stick.y);
     for (const el of this.root.querySelectorAll('.tp-button'))
       el.classList.toggle('on', names.has(el.dataset.button));
-    if (this.dpad) this.dpad.dataset.on = [...names].filter(n => /^(UP|DOWN|LEFT|RIGHT)$/.test(n))
-      .join(' ');
+    for (const [pad, c] of [[this.dpad, ''], [this.rightPad, 'C']])
+      if (pad) pad.dataset.on = [...names].filter(n => PAD_NAMES.has(n.slice(c.length)) &&
+        n.startsWith(c)).map(n => n.slice(c.length)).join(' ');
     if (this.knob) this.knob.style.transform = `translate(${stick.x * 50}%, ${stick.y * 50}%)`;
   }
 }

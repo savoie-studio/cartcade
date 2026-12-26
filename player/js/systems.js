@@ -29,6 +29,13 @@ export function nesRegion(bytes, name, choice) {
     : 0;
 }
 
+// How a Virtual Boy game's two pictures are shown, as the core numbers them.
+export const VB_VIEWS = ['Flat (left eye)', 'Flat (right eye)', 'Red and cyan glasses',
+  'Side by side', 'Side by side, cross-eyed'];
+// The colors for them, brightest dot first in the console's own.
+export const VB_COLORS = { ff0000: 'Red (as the console)', ffffff: 'White', '66ff66': 'Green',
+  ffb347: 'Amber' };
+
 export const SYSTEMS = [
   { id: 'nes', name: 'NES', extensions: ['nes'], core: 'cores/nes.wasm',
     needsBios: false },
@@ -72,6 +79,9 @@ export const SYSTEMS = [
   // and C buttons are input.js's; what is in each controller's slot is
   // chosen per game (applyPaks in app.js).
   { id: 'n64', name: 'Nintendo 64', extensions: ['z64', 'n64', 'v64'], core: 'cores/n64.wasm' },
+  // Two pictures, one for each eye (the view is chosen in the settings), and
+  // two D-pads: the right one uses the C buttons' places.
+  { id: 'vb', name: 'Virtual Boy', extensions: ['vb', 'vboy'], core: 'cores/vb.wasm' },
   // Its optional BIOS is any file starting with "TBIO": it exists so the
   // player's BIOS handling can be checked.
   { id: 'test', name: 'Test system', extensions: ['test'], core: 'cores/test.wasm',

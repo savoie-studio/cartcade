@@ -46,6 +46,13 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **Known failures:** none among the games.
 - **Not measured:** no public Super Nintendo test ROMs are in the list yet.
 
+## Virtual Boy
+
+- **`tests/vb_synthetic_rom.mjs`** A test cartridge of our own: 35 sums and floats and 2 bit strings with their flags, the timer, all 14 buttons, both pictures and the 5 views, a tone's pitch, saves, overclock and save states.
+- **`tests/vb_state_coverage.py`** Everything that can change is in save states.
+- **by hand** 28 games, all the released ones and five finished or unfinished ones that never came out, run for one to two and a half minutes with scripted buttons, and pass the core contract. 17 of them also at 150% and 200% overclock.
+- **not checked** Against a real console: drawing times, waits for memory, and the times of floats and bit strings are estimates.
+
 ## Nintendo 64 (trial)
 
 - **auto** Our test cartridge (`n64_synthetic_rom.mjs`): 24 cases for the CPU, FPU, TLB, RSP, EEPROM and cartridge, then the picture (with its blanked edges), sound, controller, paks, states, resets and overclock.

@@ -7,8 +7,9 @@
 
 export const BUTTONS = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'A', 'B', 'X', 'Y', 'L', 'R',
   'START', 'SELECT',
-  // The Nintendo 64's C buttons and stick. The stick's four directions go to
-  // the game as an amount (Input.stick), not as buttons.
+  // The Nintendo 64's C buttons (the Virtual Boy's right D-pad) and stick.
+  // The stick's four directions go to the game as an amount (Input.stick),
+  // not as buttons.
   'CUP', 'CDOWN', 'CLEFT', 'CRIGHT', 'STICKUP', 'STICKDOWN', 'STICKLEFT', 'STICKRIGHT'];
 export const STICK_BITS = 0xF0000;
 const BUTTON_LABELS = {
@@ -19,8 +20,12 @@ const BUTTON_LABELS = {
 };
 const N64_LABELS = { UP: 'D-pad up', DOWN: 'D-pad down', LEFT: 'D-pad left', RIGHT: 'D-pad right',
   X: 'Z' };
+const VB_LABELS = { UP: 'Left pad up', DOWN: 'Left pad down', LEFT: 'Left pad left',
+  RIGHT: 'Left pad right', CUP: 'Right pad up', CDOWN: 'Right pad down', CLEFT: 'Right pad left',
+  CRIGHT: 'Right pad right' };
 export function buttonLabel(name, systemId) {
-  return (systemId === 'n64' && N64_LABELS[name]) || BUTTON_LABELS[name];
+  const own = systemId === 'n64' ? N64_LABELS : systemId === 'vb' ? VB_LABELS : {};
+  return own[name] ?? BUTTON_LABELS[name];
 }
 const DIRECTIONS = BUTTONS.slice(0, 4);
 const START_SELECT = 1 << BUTTONS.indexOf('START') | 1 << BUTTONS.indexOf('SELECT');
@@ -70,6 +75,17 @@ const N64_GAMEPAD = {
   A: ['btn:1'], B: ['btn:0'], X: ['btn:6', 'btn:7'], L: ['btn:4'], R: ['btn:5'], START: ['btn:9'],
 };
 
+// The Virtual Boy's right D-pad is on the C buttons' keys and the right stick.
+const VB_RIGHT_KEYS = Object.fromEntries(['CUP', 'CDOWN', 'CLEFT', 'CRIGHT']
+  .map(name => [name, N64_KEYBOARD[name]]));
+const VB_GAMEPAD = { ...DEFAULT_GAMEPAD, X: [], Y: [],
+  CUP: ['axis:3:-'], CDOWN: ['axis:3:+'], CLEFT: ['axis:2:-'], CRIGHT: ['axis:2:+'],
+  L: ['btn:4', 'btn:6'], R: ['btn:5', 'btn:7'] };
+const OWN_DEFAULTS = {
+  n64: [N64_KEYBOARD, N64_GAMEPAD],
+  vb: [{ ...DEFAULT_KEYBOARD, ...VB_RIGHT_KEYS }, VB_GAMEPAD],
+};
+
 export function padKey(pad) { return 'pad:' + pad.id; }
 
 // Names for a controller's buttons in the browser's "standard" layout
@@ -89,8 +105,7 @@ const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
 
 // A fresh copy of the buttons a keyboard or controller starts with.
 export function defaultMapping(deviceKey, systemId) {
-  const [keys, pad] = systemId === 'n64' ? [N64_KEYBOARD, N64_GAMEPAD]
-    : [DEFAULT_KEYBOARD, DEFAULT_GAMEPAD];
+  const [keys, pad] = OWN_DEFAULTS[systemId] ?? [DEFAULT_KEYBOARD, DEFAULT_GAMEPAD];
   return structuredClone(deviceKey === KEYBOARD ? keys : pad);
 }
 

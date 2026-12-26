@@ -246,6 +246,18 @@ nintendo_64() {
   node tests/n64_systemtest.mjs
 }
 
+# Virtual Boy.
+virtual_boy() {
+  echo "== Virtual Boy: save-state coverage"
+  python3 tests/vb_state_coverage.py
+  echo
+  echo "== Virtual Boy: test cartridge, core contract and cheats"
+  node tests/vb_synthetic_rom.mjs
+  node tests/vb_synthetic_rom.mjs --rom "$ROMS/synthetic.vb"
+  node tests/core_contract.mjs player/cores/vb.wasm "$ROMS/synthetic.vb" | tail -1
+  node tests/cheats.mjs player/cores/vb.wasm "$ROMS/synthetic.vb" | tail -n +2
+}
+
 # Builds rearranged copies of the cores to load earlier states in.
 old_states() {
   echo "== Save states from earlier versions and in changed cores"
@@ -267,7 +279,7 @@ start() {
 ./build.sh
 
 ALL=(sound test_system nes_contract browser nes_programs game_boy game_boy_advance
-  super_nintendo nintendo_64 old_states)
+  super_nintendo nintendo_64 virtual_boy old_states)
 for group in "${ALL[@]}"; do start "$group"; done
 
 # Every group finishes and shows its output, in the order above.

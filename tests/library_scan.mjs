@@ -49,6 +49,8 @@ const files = [
   ['Lib/n64/Swapped (USA).v64', n64(0x37, 0x80, 0x40, 0x12)],
   ['Lib/n64/Little (USA).n64', n64(0x40, 0x12, 0x37, 0x80)],
   ['Lib/n64/Damaged.z64', new Uint8Array(0x8000)],
+  ['Lib/vb/Red (USA).vb', new Uint8Array(0x8000)],
+  ['Lib/vb/Cut off.vb', new Uint8Array(0x7FFF)],
   ['Lib/zips/Zipped (USA).nes.zip', zip('Zipped (USA).nes', nes)],
   ['Lib/nes/._Hero (USA).nes', new Uint8Array(206)],
   ['Lib/__MACOSX/nes/Hero (USA).nes', nes],
@@ -66,7 +68,8 @@ const got = games.map(g => `${g.path} ${g.kind}`).join('\n');
 const want = [
   'gba/Advance (USA).gba gba', 'gbc/Both (Europe) (GB Compatible).gbc gbc',
   'nes/Hero (USA).nes nes', 'n64/Little (USA).n64 n64',
-  'gb/Only Color (USA).gb gbc', 'gb/Pocket (Japan).gb gb', 'snes/Super (USA).sfc snes',
+  'gb/Only Color (USA).gb gbc', 'gb/Pocket (Japan).gb gb', 'vb/Red (USA).vb vb',
+  'snes/Super (USA).sfc snes',
   'n64/Swapped (USA).v64 n64', 'n64/Three (USA).z64 n64', 'zips/Zipped (USA).nes.zip nes',
 ].join('\n');
 let bad = 0;

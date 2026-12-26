@@ -82,5 +82,20 @@ export const CORE_INFO = {
       "Tone",
       "Noise"
     ]
+  },
+  "cores/vb.wasm": {
+    "system_id": "vb",
+    "core_version": "1.0.0",
+    "bios": 0,
+    "buttons": 65343,
+    "ports": 1,
+    "channels": [
+      "Wave 1",
+      "Wave 2",
+      "Wave 3",
+      "Wave 4",
+      "Sweep",
+      "Noise"
+    ]
   }
 };

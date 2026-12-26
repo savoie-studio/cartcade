@@ -287,7 +287,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         <label title="Blends each picture with the one before, as the slow screens did">
           <input id="ghosting" type="checkbox"> Screen ghosting</label>
       </div>
-      <p class="hint">Game Boy, Game Boy Color and Game Boy Advance. Ghosting evens out things that
+      <p class="hint">Game Boy, Game Boy Color, Game Boy Advance and Virtual Boy. Ghosting evens out things that
         blink, which many games used for see-through effects.</p>
       <p class="subhead">Every system</p>
       <div class="row">
@@ -386,6 +386,22 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         The Super Game Boy, the Super Nintendo's Game Boy adapter, gives games made for it their own
         colors and a border, and some of them a second player. In-game saves work on all of them; a
         save state loads only on the console it was made on.</p>
+    </details>
+
+    <details data-tab="system">
+      <summary>Virtual Boy</summary>
+      <div class="row">
+        <label for="vb-view">Show</label>
+        <select id="vb-view"></select>
+      </div>
+      <div class="row">
+        <label for="vb-color">Color</label>
+        <select id="vb-color"></select>
+      </div>
+      <p class="hint">Games drew a picture for each eye. Flat shows one of them. For depth, put on
+        red and cyan glasses (red on the left), or show both side by side: look past the screen
+        until they meet, or choose cross-eyed and cross your eyes instead. The console's second
+        D-pad is I, J, K and L on the keyboard and the right stick on a controller.</p>
     </details>
 
     <details data-tab="system" id="bios">
