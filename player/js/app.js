@@ -37,6 +37,7 @@ const DEFAULTS = {
   gbModel: 0, nesRegion: 0, snesPort2: 'pad', scopeTurbo: false,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
+  fastMute: false,
 };
 // Fast forward's speeds, in times normal.
 const FAST_MIN = 2, FAST_MAX = 10;
@@ -185,6 +186,7 @@ async function startGame({ name, bytes, system, from }) {
   video.aspect = core.info.par_num / core.info.par_den;
   paused = false;
   fast = false;
+  applyMute();
   resetMeter();
   acc = 0;
   last = 0;
@@ -257,6 +259,7 @@ async function closeGame() {
   noteRecent(true);
   session = null;
   fast = false;
+  applyMute();
   $('screen').classList.remove('aiming');
   $('extras').hidden = true;
   camera.stop();
@@ -421,11 +424,15 @@ function showSound() {
   $('sound-badge').hidden = !session || paused || audio.running || settings.muted || soundFailed;
 }
 
+// Silent when muted, and in fast forward if the user wants that.
+function applyMute() { audio.setMuted(settings.muted || (fast && settings.fastMute)); }
+
 // Fast forward on or off.
 function setFast(on) {
   if (!session) return;
   fast = on;
   session.core.holdClock(on);
+  applyMute();
   resetMeter();
   updateUi();
 }
@@ -1625,8 +1632,8 @@ function initSettingsUi() {
 
   const mute = $('mute');
   mute.checked = settings.muted;
-  audio.setMuted(settings.muted);
-  mute.onchange = () => { settings.muted = mute.checked; audio.setMuted(mute.checked); persist(); };
+  applyMute();
+  mute.onchange = () => { settings.muted = mute.checked; applyMute(); persist(); };
   const oc = $('overclock');
   oc.value = String(settings.overclock);
   if (oc.selectedIndex < 0) oc.value = '100';
@@ -1649,6 +1656,10 @@ function initSettingsUi() {
     applyHotkeys();
     if (fast) resetMeter();
   };
+
+  const ffMute = $('fast-mute');
+  ffMute.checked = settings.fastMute;
+  ffMute.onchange = () => { settings.fastMute = ffMute.checked; applyMute(); persist(); };
 
   // Said after a choice of console, if a game it matters for is running.
   const RESTART_NOTE = ' Press Power cycle to restart this game on it; save in the game first.';

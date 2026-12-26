@@ -2,7 +2,7 @@
 
 ## Next
 
-- Fast forward has a speed slider, 2 to 10 times normal, under Speed and in the big menu. A game too heavy for the chosen speed now runs as fast as it smoothly can, where the picture and sound used to break up.
+- Fast forward has a speed slider, 2 to 10 times normal, under Speed and in the big menu. A game too heavy for the chosen speed now runs as fast as it smoothly can, where the picture and sound used to break up. Its sound can be muted.
 - Fast forward no longer speeds up a cartridge's clock: the time of day in Pokémon Gold, Silver and Crystal and others stays right.
 - CPU overclock, from a check of every game at 150% and 200%:
   - Game Boy Advance: Golden Sun: The Lost Age, Mario Golf: Advance Tour and Mario Tennis: Power Tour no longer stop when it is on.

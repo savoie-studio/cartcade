@@ -189,6 +189,21 @@ const checks = [
       .textContent.startsWith('Fast forward');
     $('fast').click(); await sleep(100);
     return on && $('fast').getAttribute('aria-pressed') === 'false';`],
+  ['fast forward can be silent, and sound comes back after it', `
+    // The volume the page asks for, seen where it is set.
+    const real = AudioParam.prototype.setTargetAtTime, asked = [];
+    AudioParam.prototype.setTargetAtTime = function (v, ...rest) {
+      asked.push(v); return real.call(this, v, ...rest);
+    };
+    const muted = $('mute').checked, last = () => asked.at(-1);
+    set('mute', false); set('fast-mute', true);
+    const before = last();
+    $('fast').click(); const during = last();
+    set('fast-mute', false); const heard = last();
+    set('fast-mute', true); $('fast').click(); const after = last();
+    set('fast-mute', false); set('mute', muted);
+    AudioParam.prototype.setTargetAtTime = real;
+    return before > 0 && during === 0 && heard === before && after === before;`],
   ['fast forward runs at the speed the slider says', `
     const slide = v => {
       $('fast-speed').value = v; $('fast-speed').dispatchEvent(new Event('input'));
@@ -966,6 +981,7 @@ async function backupChecks(send) {
       snesPort2: 'scope', scopeTurbo: true, tiltMouse: true, rumble: false, light: 200,
       tvCable: 'composite', panelTab: 'system', touchButtons: 'off',
       ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6,
+      fastMute: true,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
       n64Paks: { 'n64:made-up': 'rumble' },
@@ -1049,10 +1065,12 @@ async function backupChecks(send) {
       $('gb-model').value,
       $('nes-region').value, $('mute').checked, $('integer-scale').checked, $('trim-edges').checked,
       $('scope-turbo').checked, $('run-ahead').value, $('tv-cable').value, $('ghosting').checked,
-      $('nes-edges').checked, $('slot').value, $('panel').hidden, $('fast-speed').value];
+      $('nes-edges').checked, $('slot').value, $('panel').hidden, $('fast-speed').value,
+      $('fast-mute').checked];
     if (JSON.stringify(shown) !== JSON.stringify([want.filter, want.handheldFilter,
       want.audioFilter, '150', '2', '2', true, true, true,
-      true, '2', 'composite', true, true, '3', true, '6'])) throw new Error(JSON.stringify(shown));
+      true, '2', 'composite', true, true, '3', true, '6', true]))
+      throw new Error(JSON.stringify(shown));
     $('test-system').click(); await sleep(900);
     const slot = !$('slot').options[2].text.includes('empty'),
       save = $('status').textContent.includes('Game save restored');
