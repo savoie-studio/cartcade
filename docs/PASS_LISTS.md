@@ -13,7 +13,7 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 
 ## NES
 
-- **auto** `nes_timing.mjs`: V-Blank and NMI races, the sound frame counter, length-counter races, CLI and SEI, empty addresses, sprite memory while drawing, cycle-counting interrupts, the European console's speed.
+- **auto** `nes_timing.mjs`: V-Blank and NMI races, the sound frame counter, length-counter races, CLI and SEI, empty addresses, sprite memory while drawing, cycle-counting interrupts, the European console's speed, a pattern bank changed while a line is drawn.
 - **auto** The public nes-test-roms programs: 177 of the 181 that give a verdict.
 - **auto** The X24C01 save chip.
 - **Games:** Super Mario Bros. 3, Castlevania III, Punch-Out!!, Burai Fighter, Uncharted Waters.

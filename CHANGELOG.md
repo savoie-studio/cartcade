@@ -2,6 +2,7 @@
 
 ## Next
 
+- NES: stray dashes and lines at the edge of status bars and split pictures are gone (Ufouria, Where's Waldo, Hammerin' Harry, Tiny Toon Adventures 2, Captain Skyhawk and many others).
 - Super Game Boy: a game that changes its border no longer shows a scrambled one for a moment first (Mario's Picross, Street Fighter II, Desert Strike and others).
 - Super Nintendo: Rendering Ranger R2 no longer stays black after its opening logo. Its two processors could lose step while passing bytes to each other.
 

@@ -21,7 +21,8 @@ const check = (ok, what, saw) => {
 };
 
 /** Runs a program and returns the console's 2 KiB of RAM. */
-function run(build, { frames = 12, mapper = 0, nmi, irq, region = 0, sound, picture, nes2 } = {}) {
+function run(build, { frames = 12, mapper = 0, nmi, irq, region = 0, sound, picture, nes2,
+  blank } = {}) {
   const a = new Asm(0xE000);
   a.label('reset').sei().cld().ldxI(0xFF).txs().ldaI(0).sta(0x2000).sta(0x2001).sta(0x4015)
     .sta(0x4010)
@@ -52,6 +53,8 @@ function run(build, { frames = 12, mapper = 0, nmi, irq, region = 0, sound, pict
     rom[10] = nes2.prgRam;
   }
   rom.set(prg, 16); rom.fill(0xFF, 16 + 0x8000);          // every tile solid
+  if (blank !== undefined)                                   // but for this 1 KiB of them
+    rom.fill(0, 16 + 0x8000 + blank * 1024, 16 + 0x8000 + (blank + 1) * 1024);
   const e = new WebAssembly.Instance(module, {}).exports;
   e._initialize?.();
   new Uint8Array(e.memory.buffer, e.emu_rom_buffer(rom.length), rom.length).set(rom);
@@ -491,6 +494,45 @@ function firstRead(mode, setup, bit, from, to, gone) {
   const off = note([...sine(0), [0x20, 4 << 1 | 1]]);
   check(level(off, hz) < 0.01 * around[1], 'a VRC7 note ends when its key is let go',
     level(off, hz));
+}
+
+// ---- a pattern bank changed while a line is drawn ----
+// A line's sprites are read during the line before, so an MMC3 bank change
+// leaves the line it falls on whole. A column of sprites loses its patterns and
+// the picture turns gray right after it, which marks the place on the screen.
+{
+  const swap = cycles => {
+    const picture = [];
+    run(a => {
+      for (let i = 0; i < 64; i++)
+        [i < 30 ? i * 8 : 0xF0, 0, 0, 100].forEach((v, k) => a.poke(0x200 + i * 4 + k, v));
+      a.bit(0x2002).label('warm').bit(0x2002).bpl('warm').label('warm2').bit(0x2002).bpl('warm2');
+      for (const [at, v] of [[0x3F00, 0x0F], [0x3F03, 0x16], [0x3F13, 0x21]])
+        a.poke(0x2006, at >> 8).poke(0x2006, at & 255).poke(0x2007, v);
+      a.poke(0x8000, 0).poke(0x8001, 0).poke(0x8000, 2);
+      a.label('frame').bit(0x2002).label('blank').bit(0x2002).bpl('blank');
+      a.poke(0x8001, 4).poke(0x4014, 2).poke(0x2000, 0x08);
+      a.poke(0x2005, 0).poke(0x2005, 0).poke(0x2001, 0x1E);
+      wait(a, 13000 + cycles);
+      a.ldaI(5).ldxI(0x1F).sta(0x8001).b(0x8E, 0x01, 0x20);  // STX $2001
+      a.jmp('frame');
+    }, { mapper: 4, frames: 14, picture, blank: 5 });
+    const at = (x, y) => picture.slice((y * 256 + x) * 4, (y * 256 + x) * 4 + 3).join();
+    // The first gray dot of the background, and the column's last line.
+    let dot = 0, last = 239;
+    while (dot < 61440 && at(dot & 255, dot >> 8) === at(9, 8)) {
+      dot++;
+      while ((dot & 255) >= 96 && (dot & 255) < 112) dot++;
+    }
+    while (last > 8 && [at(9, last), at(9, 239)].includes(at(103, last))) last--;
+    return { x: dot & 255, line: dot >> 8, last };
+  };
+  // Eight places, 42 dots apart.
+  const seen = [0, 14, 28, 42, 56, 70, 84, 98].map(swap);
+  const inside = seen.filter(s => s.x > 12);
+  check(inside.length >= 5 && inside.every(s => s.last === s.line),
+    'a bank change while a line is drawn leaves its sprites whole',
+    seen.map(s => `gray from ${s.line}:${s.x}, sprites to ${s.last}`).join('; '));
 }
 
 console.log(failures ? `${failures} NES timing check(s) failed` : 'All NES timing checks passed');

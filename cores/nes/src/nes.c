@@ -206,6 +206,13 @@ static u32 framebuffer[SCREEN_W * SCREEN_H];
  * (raster_flush_prefix). */
 static u32 raster_prefix[SCREEN_W], raster_scratch[SCREEN_W];
 static u16 raster_prefix_len, raster_origin_x;
+/* The patterns of a line's sprites, read during the line before: kept when
+ * something changes after that (sprite_keep). One for odd lines, one for even.
+ * count: how many of the eight are kept. */
+static struct {
+    s32 line;
+    u8 count, height, lo[8], hi[8];
+} spr_kept[2];
 static u8 left_blank; /* the game last hid the left 8 dots for both, in this picture */
 static s16 audio_buf[AUDIO_SAMPLES];
 
@@ -1700,6 +1707,20 @@ static u32 fb_color(u8 idx) {
     return nes_palette[pal ? 1 : 0][tint << 6 | (idx & 0x3f)];
 }
 
+/* Where a row of a sprite is in the pattern tables. */
+static u16 sprite_pattern(u8 tile, u8 attr, u8 row) {
+    u16 base = spr_pattern_base_hi ? 0x1000 : 0;
+    if (attr & 0x80) row = (sprite_size_16 ? 15 : 7) - row;
+    if (sprite_size_16) {
+        base = (tile & 1) ? 0x1000 : 0;
+        tile &= 0xfe;
+        if (row >= 8) {
+            tile++;
+            row -= 8;
+        }
+    }
+    return (u16)(base + tile * 16 + row);
+}
 /* Draws a whole line as the registers are now: the background's 33 tiles, then
  * the first eight sprites on it. Mid-line changes are handled by
  * raster_flush_prefix. */
@@ -1785,7 +1806,8 @@ static void render_scanline(s32 sy, u32 *row) {
     mmc5_chr_context = 2;
     if (ppumask & 0x10) {
         u8 spr_left = (ppumask & 0x04) != 0;
-        u8 spr_height = sprite_size_16 ? 16 : 8;
+        u8 kept = spr_kept[sy & 1].line == sy ? spr_kept[sy & 1].count : 0;
+        u8 spr_height = kept ? spr_kept[sy & 1].height : sprite_size_16 ? 16 : 8;
         u8 on_line = 0;
         u8 sprite_pixel_taken[SCREEN_W];
         for (u32 i = 0; i < SCREEN_W; i++) sprite_pixel_taken[i] = 0;
@@ -1798,21 +1820,15 @@ static void render_scanline(s32 sy, u32 *row) {
             if (row_in_sprite < 0 || row_in_sprite >= spr_height) continue;
             on_line++;
             if (on_line > 8) break;
-            u8 r = (u8)row_in_sprite;
-            if (attr & 0x80) r = (u8)(spr_height - 1 - r);
-            u16 pat_base = spr_pattern_base_hi ? 0x1000 : 0x0000;
-            u8 tile_num = tile;
-            if (sprite_size_16) {
-                pat_base = (tile & 1) ? 0x1000 : 0x0000;
-                tile_num = tile & 0xFE;
-                if (r >= 8) {
-                    tile_num++;
-                    r -= 8;
-                }
+            u8 lo, hi;
+            if (on_line <= kept) {
+                lo = spr_kept[sy & 1].lo[on_line - 1];
+                hi = spr_kept[sy & 1].hi[on_line - 1];
+            } else {
+                u16 pat = sprite_pattern(tile, attr, (u8)row_in_sprite);
+                lo = chr_read(pat);
+                hi = chr_read((u16)(pat + 8));
             }
-            u16 pat = (u16)(pat_base + tile_num * 16 + r);
-            u8 lo = chr_read(pat);
-            u8 hi = chr_read((u16)(pat + 8));
             u8 spr_pal = (attr & 3) << 2;
             for (u8 px = 0; px < 8; px++) {
                 s32 sx = (s32)ox + px;
@@ -1841,11 +1857,42 @@ static void render_scanline(s32 sy, u32 *row) {
     mmc5_chr_context = 0;
 }
 
+/* Called before a change to the pattern banks or tables: keeps the sprite
+ * patterns the console has already read. It reads a line's sprites at dots 257
+ * to 320 of the line before, eight dots each. The MMC2 and MMC4 change banks as
+ * patterns are read, so theirs are left to render_scanline. */
+static void sprite_keep(void) {
+    s32 line = ppu_cycle <= 256 ? scanline : scanline + 1;
+    u8 end = (ppu_cycle <= 256 || ppu_cycle > 320) ? 8 : (u8)((ppu_cycle - 257) >> 3);
+    u8 height = sprite_size_16 ? 16 : 8, found = 0, context = mmc5_chr_context;
+    u8 k = line & 1, from = spr_kept[k].line == line ? spr_kept[k].count : 0;
+    if (line < 1 || line >= 240 || !(ppumask & 0x18) || from >= end) return;
+    if (mapper_id == 9 || mapper_id == 10) return;
+    if (!from) {
+        spr_kept[k].line = line;
+        spr_kept[k].height = height;
+    }
+    mmc5_chr_context = 2;
+    for (u8 i = 0; i < 64 && found < end; i++) {
+        s32 row = line - (s32)oam[i * 4] - 1;
+        if (row < 0 || row >= height) continue;
+        if (found >= from) {
+            u16 pat = sprite_pattern(oam[i * 4 + 1], oam[i * 4 + 2], (u8)row);
+            spr_kept[k].lo[found] = chr_read(pat);
+            spr_kept[k].hi[found] = chr_read((u16)(pat + 8));
+        }
+        found++;
+    }
+    mmc5_chr_context = context;
+    spr_kept[k].count = end;
+}
 /* Called before a change that shows on the line being drawn: keeps the pixels
  * drawn so far as they were. Drawing here must leave no trace, so the latches
  * it would move are put back. */
 static void raster_flush_prefix(void) {
-    if (scanline < 0 || scanline >= 240 || ppu_cycle < 2 || ppu_cycle > 340) return;
+    if (scanline < 0 || scanline >= 240) return;
+    sprite_keep();
+    if (ppu_cycle < 2 || ppu_cycle > 340) return;
     u16 end = (u16)(ppu_cycle > 256 ? 256 : ppu_cycle - 1);
     if (end <= raster_prefix_len) return;
     u8 l0 = mmc2_latch[0], l1 = mmc2_latch[1], overflow = sprite_overflow,
@@ -1879,22 +1926,18 @@ static void sprite0_hit_dot(void) {
     s32 sy = scanline - (s32)oam[0] - 1;
     if (sy < 0 || sy >= (sprite_size_16 ? 16 : 8) || x < oam[3] || x >= oam[3] + 8) return;
     if (x < 8 && (ppumask & 6) != 6) return;
-    u8 attr = oam[2], row = (u8)sy;
-    if (attr & 0x80) row = (sprite_size_16 ? 15 : 7) - row;
-    u16 spbase = spr_pattern_base_hi ? 0x1000 : 0;
-    u8 st = oam[1];
-    if (sprite_size_16) {
-        spbase = (st & 1) ? 0x1000 : 0;
-        st &= 0xfe;
-        if (row >= 8) {
-            st++;
-            row -= 8;
-        }
-    }
-    u16 sp = spbase + st * 16 + row;
+    u8 attr = oam[2], lo, hi;
     u8 sb = (attr & 0x40) ? (x - oam[3]) : (7 - (x - oam[3]));
     mmc5_chr_context = 2;
-    u8 scol = ((chr_peek_render(sp) >> sb) & 1) | (((chr_peek_render(sp + 8) >> sb) & 1) << 1);
+    if (spr_kept[scanline & 1].line == scanline && spr_kept[scanline & 1].count) {
+        lo = spr_kept[scanline & 1].lo[0];
+        hi = spr_kept[scanline & 1].hi[0];
+    } else {
+        u16 sp = sprite_pattern(oam[1], attr, (u8)sy);
+        lo = chr_peek_render(sp);
+        hi = chr_peek_render(sp + 8);
+    }
+    u8 scol = ((lo >> sb) & 1) | (((hi >> sb) & 1) << 1);
     if (!scol) {
         mmc5_chr_context = 0;
         return;
@@ -1928,7 +1971,6 @@ static void sprite0_hit_dot(void) {
         }
     }
     u16 bp = (bg_pattern_base_hi ? 0x1000 : 0) + tile * 16 + py;
-    u8 lo, hi;
     mmc5_chr_context = 1;
     if ((split || ext) && !is_chr_ram) {
         u32 off = (bank * 4096 + (bp & 0xfff)) % (chr_banks * 8192);
@@ -2125,6 +2167,7 @@ static void ppu_tick(u32 cycles) {
                 u32 *row = &framebuffer[scanline * SCREEN_W];
                 render_scanline(scanline, row);
                 for (u16 i = 0; i < raster_prefix_len; i++) row[i] = raster_prefix[i];
+                spr_kept[scanline & 1].line = -1;
             }
             raster_prefix_len = 0;
             raster_origin_x = 0;
@@ -2463,6 +2506,14 @@ static void set_mirror(u8 m) {
     if (m != mirror_mode) raster_flush_prefix();
     mirror_mode = m;
 }
+static void set_chr_bank(u8 bank) {
+    if (bank != chr_bank) raster_flush_prefix();
+    chr_bank = bank;
+}
+static void vrc6_chr_write(u8 i, u8 val) {
+    if (vrc6_chr[i] != val) raster_flush_prefix();
+    vrc6_chr[i] = val;
+}
 /* The VRC4e clones (529, and 253's interrupt registers). CHR banks come in two
  * halves. */
 static void vrc4_write(u16 addr, u8 val) {
@@ -2520,6 +2571,7 @@ static void mapper_write(u16 addr, u8 val) {
          * address. */
         if (complete) {
             u8 data = mmc1_shift;
+            if (addr < 0xe000) raster_flush_prefix();
             switch ((addr >> 13) & 3) {
                 case 0:
                     mmc1_control = data;
@@ -2549,12 +2601,18 @@ static void mapper_write(u16 addr, u8 val) {
     } else if (mapper_id == 4) { /* MMC3 and its kin */
         switch (addr & 0xe001) {
             case 0x8000:
+                if ((mmc3_select ^ val) & 0x80) raster_flush_prefix();
                 mmc3_select = val;
                 if (mmc6_mode && !(val & 0x20)) mmc6_protect = 0;
                 break;
-            case 0x8001: mmc3_regs[mmc3_select & 7] = val; break;
+            case 0x8001: {
+                u8 i = mmc3_select & 7;
+                if (i < 6 && mmc3_regs[i] != val) raster_flush_prefix();
+                mmc3_regs[i] = val;
+                break;
+            }
             case 0xa000:
-                if (mirror_mode != 4 && mmc3_variant != 118) mirror_mode = (val & 1) ? 0 : 1;
+                if (mirror_mode != 4 && mmc3_variant != 118) set_mirror((val & 1) ? 0 : 1);
                 break;
             case 0xa001:
                 mmc3_a001 = val;
@@ -2657,7 +2715,9 @@ static void mapper_write(u16 addr, u8 val) {
         switch (addr & 0xe001) {
             case 0x8000: mmc3_select = val & 7; break;
             case 0x8001:
-                if (mmc3_select >= 2) mmc3_regs[mmc3_select] = val & 0x3f;
+                if (mmc3_select < 2) break;
+                raster_flush_prefix();
+                mmc3_regs[mmc3_select] = val & 0x3f;
                 break;
         }
     } else if (mapper_id == 206) { /* Namco 108 */
@@ -2665,11 +2725,14 @@ static void mapper_write(u16 addr, u8 val) {
          * mirroring. */
         switch (addr & 0xe001) {
             case 0x8000: mmc3_select = val & 7; break;
-            case 0x8001: mmc3_regs[mmc3_select] = val & 0x3f; break;
+            case 0x8001:
+                raster_flush_prefix();
+                mmc3_regs[mmc3_select] = val & 0x3f;
+                break;
         }
     } else if (mapper_id == 148) { /* Sachen SA-008-A */
         prg_bank = (val >> 3) & 1;
-        chr_bank = val & 7;
+        set_chr_bank(val & 7);
     } else if (mapper_id == 234) { /* AVE D-1012 */
         m234_access(addr, val);
     } else if (mapper_id == 389) { /* Caltron 9-in-1 */
@@ -2737,7 +2800,7 @@ static void mapper_write(u16 addr, u8 val) {
     } else if (mapper_id == 168) { /* Racermate */
         if (addr < 0xc000) {
             prg_bank = (val >> 6) & 3;
-            chr_bank = val & 15;
+            set_chr_bank(val & 15);
         } else {
             /* D2 high acknowledges the IRQ and holds the counter at 0;
                a 1->0 change also lifts the battery RAM protection. */
@@ -2760,10 +2823,11 @@ static void mapper_write(u16 addr, u8 val) {
         else if ((r & 0xf000) == 0xc000)
             vrc6_prg8 = val & 31;
         else if ((r & 0xf000) == 0xd000)
-            vrc6_chr[r & 3] = val;
+            vrc6_chr_write(r & 3, val);
         else if ((r & 0xf000) == 0xe000)
-            vrc6_chr[4 + (r & 3)] = val;
+            vrc6_chr_write(4 + (r & 3), val);
         else if (r == 0xb003) {
+            raster_flush_prefix();
             vrc6_b003 = val;
             /* Commercial VRC6 carts use mode 0 and CIRAM nametables. */
             if (mirror_mode != 4) {
@@ -2793,6 +2857,7 @@ static void mapper_write(u16 addr, u8 val) {
             }
         }
     } else if (mapper_id == 9 || mapper_id == 10) { /* MMC2, MMC4 */
+        if (addr >= 0xb000) raster_flush_prefix();
         switch (addr & 0xf000) {
             case 0xa000: prg_bank = val & 15; break;
             case 0xb000: mmc2_chr[0] = val & 31; break;
@@ -2807,6 +2872,10 @@ static void mapper_write(u16 addr, u8 val) {
         if (addr < 0xa000)
             fme_select = val & 15;
         else if (addr < 0xc000) {
+            /* The pattern banks and the mirroring show on the line being
+             * drawn. */
+            if ((fme_select < 8 || fme_select == 12) && fme_regs[fme_select] != val)
+                raster_flush_prefix();
             fme_regs[fme_select] = val;
             if (fme_select == 12)
                 mirror_mode = (val & 3) == 0 ? 1 : (val & 3) == 1 ? 0 : (val & 3) == 2 ? 2 : 3;
@@ -2834,7 +2903,7 @@ static void mapper_write(u16 addr, u8 val) {
             mirror_mode = m;
         }
     } else if (mapper_id == 3) /* CNROM */
-        chr_bank = val % chr_banks;
+        set_chr_bank((u8)(val % chr_banks));
     else if (mapper_id == 13) { /* CPROM */
         if ((val & 3) != chr_bank) raster_flush_prefix();
         chr_bank = val & 3;
@@ -2843,7 +2912,7 @@ static void mapper_write(u16 addr, u8 val) {
         m46_regs[1] = val;
     } else if (mapper_id == 144) { /* Death Race */
         prg_bank = val & 3;
-        chr_bank = (val >> 4) & 15;
+        set_chr_bank((val >> 4) & 15);
     } else if (mapper_id == 173) { /* Idea-Tek */
         raster_flush_prefix();
         m173_out = m173_r & 3;
@@ -2888,13 +2957,13 @@ static void mapper_write(u16 addr, u8 val) {
         }
     } else if (mapper_id == 7) { /* AxROM */
         prg_bank = val & 7;
-        mirror_mode = (val & 16) ? 3 : 2;
+        set_mirror((val & 16) ? 3 : 2);
     } else if (mapper_id == 11) { /* Color Dreams */
         prg_bank = val & 3;
-        chr_bank = (val >> 4) & 15;
+        set_chr_bank((val >> 4) & 15);
     } else if (mapper_id == 66) { /* GxROM */
         prg_bank = (val >> 4) & 3;
-        chr_bank = val & 3;
+        set_chr_bank(val & 3);
     }
 }
 /* The cartridge counters that count CPU cycles, at the start of each one. */
@@ -3144,6 +3213,10 @@ static void cpu_write_mapped(u16 addr, u8 val) {
         return;
     }
     if (mapper_id == 5 && addr >= 0x5000 && addr <= 0x5fff) {
+        /* The registers the picture is drawn from. */
+        if (addr == 0x5101 || (addr >= 0x5104 && addr <= 0x5107)
+            || (addr >= 0x5120 && addr <= 0x5130) || (addr >= 0x5200 && addr <= 0x5202))
+            raster_flush_prefix();
         if (addr >= 0x5000 && addr <= 0x5007) {
             u8 idx = addr & 3, ch = (addr >> 2) & 1;
             if (idx != 1) pulse_write(&mmc5_pulse[ch], idx, val);
@@ -3250,15 +3323,17 @@ static void cpu_write_mapped(u16 addr, u8 val) {
     }
     if (mapper_id == 79 && (addr & 0xe100) == 0x4100) {
         prg_bank = (val >> 3) & 1;
-        chr_bank = val & 7;
+        set_chr_bank(val & 7);
         return;
     }
     if (addr >= 0x6000 && addr <= 0x7FFF) {
         if (mapper_id == 34 && mapper34_nina && addr >= 0x7ffd) {
             if (addr == 0x7ffd)
                 prg_bank = val & 1;
-            else
+            else {
+                raster_flush_prefix();
                 mmc3_regs[addr - 0x7ffe] = val & 15;
+            }
         }
         if (mapper_id == 85 && !(vrc7_ctrl & 0x80)) return;
         if (mapper_id == 19) {

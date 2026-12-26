@@ -141,7 +141,7 @@ static EmuInfo info = {
  *                             the overclock setting (a host setting, like
  *                             chan_vol) and its time left, 0 between frames
  *   sound_level sound_changed prg_map prg_map_ok ppu_next eval_dot apu_quiet apu_owed
- *   board_counts left_blank
+ *   board_counts left_blank spr_kept
  *                             worked out from the rest, at the latest when a
  *                             frame starts
  * NES_STATE_EXCLUDED: rom_input prg_rom chr_rom vrc7_sound vrc7_tuned framebuffer
@@ -152,7 +152,7 @@ static EmuInfo info = {
  *   oc_extra oc_left rom_cheats rom_cheat_count
  *   late_halt late_len late_was late_halts late_lens len_halts len_counts
  *   sound_level sound_changed prg_map prg_map_ok ppu_next eval_dot apu_quiet apu_owed
- *   board_counts left_blank
+ *   board_counts left_blank spr_kept
  */
 
 #define NES_SIZE(var) + (u32)sizeof(var)

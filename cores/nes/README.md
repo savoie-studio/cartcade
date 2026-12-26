@@ -27,12 +27,13 @@ The NES core began as the last release (build 6.23) of NES_EMU, an earlier, unpu
 10. **`src/nes.c`, review of December 2026** ([docs/decisions/0004-nes-review.md](../../docs/decisions/0004-nes-review.md)): filtered sound (`sound_run`, `sound_step`; the filter is written by `tools/make_sound_filter.py`), quiet dots and sound cycles skipped (`ppu_plan`, `apu_plan`), a map for cartridge reads, and board 234 and the scroll step written anew. The per-channel volumes of change 1 are now in `sound_mix`.
 11. **`src/nes.c`, `fb_color` and `src/palette.h`:** the JSNES palette is replaced by one made from the measured video signal, with a table for each setting of the tint bits and one for European consoles.
 12. **`src/nes.c`, layout:** split into even, shorter lines, with a comment on each part (December 2026). The compiled core is the same byte for byte.
+13. **`src/nes.c`, graphics changed while a line is drawn:** a board's pattern banks, mirroring and other picture registers now take effect from the dot they are written at, on every board (`raster_flush_prefix`), and a line's sprites keep the patterns read during the line before (`sprite_keep`). Before, several boards, the MMC3 among them, applied a change to the whole line.
 
 Nothing else in `src/` changed.
 
 ## What the adapter adds
 
-- **Save states** cover the whole machine. `NES_STATE` in `nes_core.c` lists every variable that is saved. `tests/nes_state_coverage.py` reads the core's syntax tree and fails if any variable is neither saved nor excluded with a stated reason. Currently 289 are saved and 48 are excluded. The state format is version 17. States from earlier versions are refused with a message, because the machine state grew. A state is tied to the exact game file by its hash.
+- **Save states** cover the whole machine. `NES_STATE` in `nes_core.c` lists every variable that is saved. `tests/nes_state_coverage.py` reads the core's syntax tree and fails if any variable is neither saved nor excluded with a stated reason. Currently 301 are saved and 49 are excluded. The state format is version 17. States from earlier versions are refused with a message, because the machine state grew. A state is tied to the exact game file by its hash.
 - **Game saves** are reported only for cartridges whose header says they have a battery. (The core itself reports memory for every cartridge; NES_EMU's player made the same check in its own code.) A power cycle keeps the battery memory.
 - **Controllers:** both ports always have a standard controller. Pressing opposite directions together (Up+Down or Left+Right) sends neither, because a real D-pad can't do it and some games break if it happens.
 - **Picture:** 256×240, all of it; the player trims the lines a television hid. Where a game hides the left 8 dots, they are black. The pixel aspect ratio is 8:7, so the image is shown slightly wider, like an NTSC TV.
@@ -92,7 +93,7 @@ Run everything with `tests/run_all.sh`.
 |---|---|
 | Save-state coverage (`tests/nes_state_coverage.py`) | All 290 variables saved or excluded on purpose |
 | Core contract on 8 synthetic cartridges (NROM, UxROM, MMC1, MMC3, MMC5, VRC6, VRC7, Namco 163) | All pass, including continuing identically after a state is loaded into a new instance |
-| Timing (`tests/nes_timing.mjs`): V-Blank flag and NMI races, the sound frame counter, length-counter races, CLI and SEI, empty addresses, sprite memory while drawing, a cycle-counting interrupt | All pass |
+| Timing (`tests/nes_timing.mjs`): V-Blank flag and NMI races, the sound frame counter, length-counter races, CLI and SEI, empty addresses, sprite memory while drawing, a cycle-counting interrupt, a bank changed while a line is drawn | All pass |
 | Public test programs (`tests/nes_test_roms.mjs`, [nes-test-roms](https://github.com/christopherpow/nes-test-roms), not part of this project) | 177 of the 181 that give a verdict pass, among them every CPU, interrupt, V-Blank, sprite, DMA and sound program, those for the European console included. The others are for other MMC3 revisions (3, one of them the MMC6's, which passes when its header says MMC6) and one console's startup colors (1) |
 | Before version 1.0: identical to NES_EMU 6.23 (`tests/nes_equivalence.mjs`): picture, sound and battery memory every frame | 1,200 frames identical on all 8 synthetic cartridges and NES_EMU's 7 timing fixtures |
 | Before version 1.0: identical to 6.23 on real games (`nes_equivalence.mjs`, run by hand) | 1,200 frames identical on 65 games: up to 4 for each mapper and submapper 6.23 supports, after the new boards were added. |
