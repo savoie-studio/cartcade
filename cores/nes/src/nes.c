@@ -47,8 +47,8 @@ static u8 mirror_mode, chr_bank, is_chr_ram, bus_conflict;
 /* 0=fixed NES 2.0 board, 1=BF9097, 2=ambiguous iNES heuristic. */
 static u8 mapper71_mirror_decode;
 /* Boards added to NES_EMU's. mmc3_variant: 0 plain MMC3, 3 = MC-ACC
-   (NES 2.0 mapper 4 submapper 3), 12 = SL-5020B, 47 = NES-QJ, 118 = TxSROM,
-   119 = TQROM (all run as mapper 4).
+   (NES 2.0 mapper 4 submapper 3), 12 = SL-5020B, 37 = PAL-ZZ, 47 = NES-QJ,
+   118 = TxSROM, 119 = TQROM (all run as mapper 4).
    mmc1_serom: NES 2.0 MMC1 submapper 5, 32 KiB unbanked PRG.
    mapper34_nina: mapper 34 NINA-001 rather than BNROM.
    chr_ram_1k: CHR RAM size in KiB (8 unless the board has more). */
@@ -103,7 +103,8 @@ static u8 m173_p, m173_r, m173_s, m173_inv, m173_inc, m173_out;
 /* 253 (Waixing VRC4e clone): CHR registers holding 4 or 5 select 1 KiB of
    CHR RAM unless locked ($C8/$88 written to the first CHR register). */
 static u8 m253_prg[2], m253_vlock;
-/* 47 (NES-QJ): MMC3 with a 128 KiB block register at $6000. */
+/* 47 (NES-QJ) and 37 (PAL-ZZ): MMC3 with a register at $6000 that picks the
+ * game's block of the ROMs. */
 static u8 m47_block;
 #define M12_LANG 0 /* 0 = English, 1 = Chinese (real carts are wired to Chinese) */
 static u16 fcg_counter, fcg_latch;
@@ -1607,6 +1608,8 @@ static u32 chr_offset(u16 addr) {
             bank &= 0x3f;
         } else if (mmc3_variant == 47)
             bank = (bank & 127) | ((u32)m47_block << 7);
+        else if (mmc3_variant == 37)
+            bank = (bank & 127) | ((u32)(m47_block >> 2) << 7);
         else if (mmc3_variant == 12)
             bank |= (u32)((m12_outer >> ((addr & 0x1000) ? 4 : 0)) & 1) << 8;
     } else if (mapper_id == 529) { /* T-230 */
@@ -2235,6 +2238,13 @@ static u32 prg_offset(u16 addr) {
         else
             bank = n8 - 2;
         if (mmc3_variant == 47) bank = (bank & 15) | ((u32)m47_block << 4);
+        if (mmc3_variant == 37) {
+            /* Bit 2 picks 128 KiB. Its upper half shows when bits 0 and 1 are
+             * both set, or with bit 2 where the MMC3 asks for it. */
+            u32 half = (m47_block >> 2) << 1;
+            if ((m47_block & 3) == 3 || (half && (bank & 8))) half |= 1;
+            bank = (bank & 7) | half << 3;
+        }
         offset = (bank % n8) * 0x2000 + (addr & 0x1fff);
     } else if (mapper_id == 156) { /* Daou */
         bank = addr < 0xc000 ? m156_prg : prg_banks - 1;
@@ -3109,7 +3119,8 @@ static u8 cpu_read_value(u16 addr) {
     }
     if (addr >= 0x6000 && addr <= 0x7FFF) {
         if (mapper_id == 19) return n163_save[addr & 0x1fff];
-        if (mapper_id == 76 || mapper_id == 64 || mapper_id == 206 || mmc3_variant == 47)
+        if (mapper_id == 76 || mapper_id == 64 || mapper_id == 206 || mmc3_variant == 47
+            || mmc3_variant == 37)
             return cpu_data_bus;
         if (mapper_id == 16 && fcg_board == 153)
             return fcg_ram_en ? prg_ram[addr - 0x6000] : cpu_data_bus;
@@ -3287,10 +3298,10 @@ static void cpu_write_mapped(u16 addr, u8 val) {
         }
         return;
     }
-    if (mmc3_variant == 47 && addr >= 0x6000 && addr < 0x8000) {
+    if ((mmc3_variant == 47 || mmc3_variant == 37) && addr >= 0x6000 && addr < 0x8000) {
         if ((mmc3_a001 & 0xc0) == 0x80) {
             raster_flush_prefix();
-            m47_block = val & 1;
+            m47_block = val & (mmc3_variant == 37 ? 7 : 1);
         }
         return;
     }
@@ -4758,8 +4769,8 @@ EXPORT u32 nes_load_rom(u32 len) {
         && mapper_id != 18 && mapper_id != 68 && mapper_id != 12 && mapper_id != 13
         && mapper_id != 41 && mapper_id != 46 && mapper_id != 158 && mapper_id != 156
         && mapper_id != 144 && mapper_id != 105 && mapper_id != 173 && mapper_id != 253
-        && mapper_id != 47 && mapper_id != 389 && mapper_id != 529 && mapper_id != 16
-        && mapper_id != 232)
+        && mapper_id != 37 && mapper_id != 47 && mapper_id != 389 && mapper_id != 529
+        && mapper_id != 16 && mapper_id != 232)
         return 5;
     /* The kinds of a board. Each stays 0 where it has no part. */
     mmc3_variant = (mapper_id == 4 && submapper == 3) ? 3 : 0;
@@ -4778,13 +4789,13 @@ EXPORT u32 nes_load_rom(u32 len) {
         mapper_id = 64;
         rambo_tls = 1;
     }
-    if (mapper_id == 47) {
-        /* NES-QJ: two 128 KiB PRG / 128 KiB CHR blocks, no PRG RAM. */
+    if (mapper_id == 37 || mapper_id == 47) {
+        /* PAL-ZZ, NES-QJ: up to 256 KiB each of PRG and CHR, no PRG RAM. */
         if (!rom_input[5] || rom_input[5] > 32 || rom_input[4] > 16 || (rom_input[6] & 0x0a)
             || (nes2 && (rom_input[10] || rom_input[11])))
             return 7;
+        mmc3_variant = mapper_id;
         mapper_id = 4;
-        mmc3_variant = 47;
     }
     {
         u8 battery = (rom_input[6] & 2) != 0, b10 = rom_input[10];
@@ -5059,7 +5070,8 @@ EXPORT u32 nes_get_rom_capacity(void) { return ROM_CAPACITY; }
 /* The mapper number, or the one of the variant found. */
 EXPORT u32 nes_get_mapper(void) {
     return rambo_tls ? 158
-        : (mmc3_variant >= 118 || mmc3_variant == 12 || mmc3_variant == 47) ? mmc3_variant
+        : (mmc3_variant >= 118 || mmc3_variant == 12 || mmc3_variant == 37 || mmc3_variant == 47)
+            ? mmc3_variant
         : fcg_board ? fcg_board
         : fcg_eeprom == 1 ? 159
         : mapper_id;

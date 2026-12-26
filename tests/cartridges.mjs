@@ -671,4 +671,28 @@ const low = (c, n, at = 0x300) => Array.from({ length: n },
     'mapper 16 submapper 4');
   repeats(c);
 }
+{
+  // Mapper 37: an MMC3 whose register at $6000 picks a block of the ROMs. Each
+  // 16 KiB of PRG and each 1 KiB of CHR starts with its number.
+  const ops = [[0x8000, 0], [0x8001, 6], [0x8000, 6], [0x8001, 2], [0xA001, 0], [0x6000, 3],
+    [0x8000], [0xA001, 0x80]];
+  for (let block = 0; block < 8; block++)
+    ops.push([0x6000, block], [0x8001, 2], [0x8000], [0x8001, 10], [0x8000], [0xC000]);
+  for (const block of [3, 4])
+    ops.push([0x6000, block], [0x2006, 0], [0x2006, 0], [0x2007], [0x2007]);
+  const small = nesCart(37, 0, ops), rom = new Uint8Array(small.length + 0x20000);
+  rom.set(small);
+  rom[5] = 32;
+  for (let bank = 0; bank < 256; bank++) rom[16 + 0x40000 + bank * 1024] = bank;
+  const c = await boot('nes', rom);
+  frames(c, 6);
+  assert.deepEqual(low(c, 25), [1,                                     // writes not allowed yet
+    ...[1, 1, 3], ...[1, 1, 3], ...[1, 1, 3], ...[5, 5, 7],
+    ...[9, 13, 15], ...[9, 13, 15], ...[9, 13, 15], ...[13, 13, 15]], 'mapper 37 program banks');
+  assert.deepEqual([low(c, 1, 0x31A), low(c, 1, 0x31C)], [[6], [134]], 'mapper 37 pictures');
+  repeats(c);
+  c.reset(false);
+  frames(c, 6);
+  assert.deepEqual(low(c, 4), [1, 1, 1, 3], 'a reset goes back to the first game');
+}
 console.log('cartridge chips, Super Game Boy and mid-line pictures: PASS');
