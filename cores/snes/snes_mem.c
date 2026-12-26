@@ -297,6 +297,58 @@ enum { EV_HDMA_INIT, EV_IRQ, EV_REFRESH, EV_RENDER, EV_HDMA, EV_GUN, EV_LINE };
 u32 gun_line, gun_dot;
 static u32 gun_pos(void) { return gun_line && g.v == gun_line ? gun_dot * 4u : ~0u; }
 
+/* ---- What is in the controller ports. Each is read bit by bit, highest
+ * first; $4200 can have the console read the first 16 itself. ---- */
+u32 tap_on, tap_keys[3];
+u32 mouse_port, mouse_buttons;
+
+/* A movement as the mouse sends it: a sign and 7 bits, half as far again at
+ * speed 1 and twice as far at speed 2. */
+static u32 mouse_move(s16 *moved) {
+    s32 d = *moved, n = (d < 0 ? -d : d) * (2 + g.mouse_speed) / 2;
+    *moved = 0;
+    return (d < 0 ? 0x80u : 0) | (n > 127 ? 127u : (u32)n);
+}
+
+/* The mouse's 32 bits: 8 zeros, right and left button, speed, 0001, then how
+ * far it moved down (up with the sign) and right (left with it). */
+static u32 mouse_word(void) {
+    u32 v = 0x00010000u | (u32)g.mouse_speed << 20;
+    if (mouse_buttons & 1) v |= 0x00400000u;
+    if (mouse_buttons & 2) v |= 0x00800000u;
+    v |= mouse_move(&g.mouse_y) << 8;
+    return v | mouse_move(&g.mouse_x);
+}
+
+/* The latch line takes in what every device has to say. After its bits a
+ * device reads as ones. */
+static void joy_take(void) {
+    u32 i;
+    for (i = 0; i < 2; i++)
+        g.joy_shift[i] = mouse_port == i + 1 ? mouse_word() : g.keys[i] << 16 | 0xFFFF;
+    for (i = 0; i < 3; i++) g.tap_shift[i] = tap_keys[i] << 16 | 0xFFFF;
+}
+
+static u32 next_bits(u32 *shift, u32 n) {
+    u32 v = *shift >> (32 - n);
+    *shift = *shift << n | ((1u << n) - 1);
+    return v;
+}
+
+/* The console reads the ports itself as V-Blank starts. */
+static void auto_joy_read(void) {
+    joy_take();
+    g.joy_auto[0] = (u16)next_bits(&g.joy_shift[0], 16);
+    g.joy_auto[2] = g.joy_auto[3] = 0;
+    if (tap_on && !(g.wrio & 0x80)) {
+        g.joy_auto[1] = (u16)next_bits(&g.tap_shift[1], 16);
+        g.joy_auto[3] = (u16)next_bits(&g.tap_shift[2], 16);
+        return;
+    }
+    g.joy_auto[1] = (u16)next_bits(&g.joy_shift[1], 16);
+    if (tap_on) g.joy_auto[3] = (u16)next_bits(&g.tap_shift[0], 16);
+}
+
 /* A line is 1364 master cycles, except that an NTSC console drops 4 from line
  * 240 of every other frame when not interlaced, and a PAL one adds 4 to line
  * 311 of an interlaced second field. */
@@ -378,12 +430,7 @@ static void new_line(void) {
         ppu_vblank();
         snes_frame_height = g.v - 1;
         g.frame_done = 1;
-        if (g.nmitimen & 1) {           /* auto joypad read */
-            g.joy_auto[0] = (u16)g.keys[0];
-            g.joy_auto[1] = (u16)g.keys[1];
-            g.joy_auto[2] = g.joy_auto[3] = 0;
-            g.joy_shift[0] = g.joy_shift[1] = 0xFFFFFFFFu;
-        }
+        if (g.nmitimen & 1) auto_joy_read();
     }
 }
 
@@ -495,11 +542,25 @@ static u32 auto_joy_busy(void) {
     return t >= 130 && t < 130 + 4224;
 }
 
-/* The next button of a pad, for games that read $4016 and $4017 themselves. */
+/* The next button of a pad, for games that read $4016 and $4017 themselves.
+ * A multitap in port 2 gives two pads at once, 2 and 3 or, with $4201 bit 7
+ * low, 4 and 5; while the latch is held it says it is there. A mouse read
+ * then changes its speed. */
 static u8 joy_serial(u32 port) {
-    u32 bit = g.joy_shift[port] >> 31;
-    if (!g.joy_latch) g.joy_shift[port] = (g.joy_shift[port] << 1) | 1;
-    return (u8)bit;
+    if (g.joy_latch) {
+        if (port && tap_on) return 2;
+        if (mouse_port == port + 1) {
+            g.mouse_speed = (u8)((g.mouse_speed + 1) % 3);
+            g.joy_shift[port] = (g.joy_shift[port] & ~0x00300000u) | (u32)g.mouse_speed << 20;
+        }
+        return (u8)(g.joy_shift[port] >> 31);
+    }
+    if (port && tap_on) {
+        u32 low = !(g.wrio & 0x80);
+        u32 one = next_bits(low ? &g.tap_shift[1] : &g.joy_shift[1], 1);
+        return (u8)(one | next_bits(&g.tap_shift[low ? 2 : 0], 1) << 1);
+    }
+    return (u8)next_bits(&g.joy_shift[port], 1);
 }
 
 /* DMA's eight transfer modes: which B bus registers the bytes go to in turn, as
@@ -636,10 +697,7 @@ static void io_write(u32 a, u8 v) {
     case 0x2183: g.wram_addr = (g.wram_addr & 0x0FFFF) | (u32)(v & 1) << 16; break;
     case 0x4016: {
         u32 latch = v & 1;
-        if (latch) {
-            g.joy_shift[0] = g.keys[0] << 16 | 0xFFFF;
-            g.joy_shift[1] = g.keys[1] << 16 | 0xFFFF;
-        }
+        if (latch) joy_take();
         g.joy_latch = (u8)latch;
         break;
     }

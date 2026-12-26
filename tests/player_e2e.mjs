@@ -612,6 +612,26 @@ async function dropChecks(send) {
         first === 50 && second === 60)) throw new Error(JSON.stringify({ loaded, told, cycled,
           first, second }));
       return true;`);
+    await check('a light-gun game gets its Zapper by itself, and the choice is the user\'s', `
+      const rom = new Uint8Array(16 + 0x8000 + 0x2000);
+      rom.set([0x4E, 0x45, 0x53, 0x1A, 2, 1, 0, 8]); rom[15] = 8;
+      rom.set([0x4C, 0x00, 0x80], 16); rom.set([0, 0x80, 0, 0x80, 0, 0x80], 16 + 0x7FFA);
+      const dt = new DataTransfer(); dt.items.add(new File([rom], 'made up gun.nes'));
+      $('stage').dispatchEvent(new DragEvent('drop',
+        { dataTransfer: dt, bubbles: true, cancelable: true }));
+      await sleep(700);
+      const seen = () => [$('device2').selectedOptions[0].text,
+        $('screen').classList.contains('aiming'), !$('accessory-note').hidden].join();
+      const own = seen();
+      set('device2', 'more'); const four = seen();
+      set('device2', 'pad'); const pad = seen();
+      set('device2', 'auto'); const again = seen();
+      $('close-game').click(); await sleep(300);
+      const closed = $('screen').classList.contains('aiming');
+      if (!(own === 'Automatic: Zapper (mouse),true,true' && again === own && !closed &&
+        four.endsWith(',false,true') && pad.endsWith(',false,false')))
+        throw new Error(JSON.stringify({ own, four, pad, again, closed }));
+      return true;`);
     await check('a Nintendo 64 game: its controls and stick, its paks, saves, states and cheats', `
       const rom = Uint8Array.from(atob('${Buffer.from(nintendo64()).toString('base64')}'),
         c => c.charCodeAt(0));
@@ -978,7 +998,8 @@ async function backupChecks(send) {
     mappings: { keyboard: { gb: { A: ['KeyQ'] }, snes: { X: ['KeyU'] } } },
     hotkeys: { pause: { keys: ['KeyP'], pad: [8, 5] } }, panelOpen: false, overclock: 150,
     gbModel: 2, nesRegion: 2,
-      snesPort2: 'scope', scopeTurbo: true, tiltMouse: true, rumble: false, light: 200,
+      nesDevice: 'paddle', snesDevice: 'gun', scopeTurbo: true, tiltMouse: true, rumble: false,
+      light: 200,
       tvCable: 'composite', panelTab: 'system', touchButtons: 'off',
       ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6,
       fastMute: true,

@@ -161,7 +161,7 @@ check(info.audio_rate >= 8000 && info.audio_rate <= 192000, 'audio rate in range
 check(info.buttons > 0 && info.buttons < 1 << 20, 'buttons within the virtual pad');
 check(!(info.buttons >> 16) || (info.buttons >> 16 === 15 && !!e.emu_set_stick),
   'a stick has all four directions and emu_set_stick');
-check(info.ports >= 1 && info.ports <= 4, 'ports 1–4');
+check(info.ports >= 1 && info.ports <= 5, 'ports 1–5');
 check(info.bios <= 2, 'bios requirement valid');
 
 // Calls before loading must not crash.

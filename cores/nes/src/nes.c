@@ -304,6 +304,14 @@ static u32 ppu_data_writes, ppu_addr_writes, ppu_ctrl_writes, ppu_scroll_writes;
 /* Input */
 static u8 controller_state, controller_shift, controller2_state, controller2_shift,
     controller2_connected, controller_strobe;
+/* A Four Score's 24 bits for each port, and the paddle's turn; both are read
+ * out bit by bit. */
+static u32 four_shift[2];
+static u8 paddle_shift;
+/* What the host plugs in, and what it does this frame (nes_set_gun and the
+ * others below). */
+static u8 four_score, four_pads[2], gun_on, gun_trigger, paddle_on, paddle_turn, paddle_fire;
+static s32 gun_x, gun_y;
 
 /* APU */
 typedef struct Pulse {
@@ -3064,11 +3072,57 @@ static u32 mmc5_ram_offset(u16 addr) {
     if (mmc5_ram_config == 1 || mmc5_ram_config == 2) bank &= 4;
     return ((u32)bank << 13) | (addr & 0x1fff);
 }
+/* Whether the Zapper sees light: the beam passed a bright dot near where it
+ * points within the last 19 to 26 lines, the longer the brighter. The picture
+ * holds this frame's lines down to the last one finished. */
+static u8 gun_sees(void) {
+    if (scanline >= 240 || gun_x < 0 || gun_y < 0) return 0;
+    for (s32 y = gun_y - 3; y <= gun_y + 3; y++) {
+        s32 age = scanline - y;
+        if (y < 0 || age < 1 || age > 26) continue;
+        for (s32 x = gun_x - 3; x <= gun_x + 3; x++) {
+            u32 dot, light;
+            if (x < 0 || x >= SCREEN_W) continue;
+            dot = framebuffer[y * SCREEN_W + x];
+            light = ((dot & 255) * 77 + (dot >> 8 & 255) * 150 + (dot >> 16 & 255) * 29) >> 8;
+            if (light >= 85 && age <= (light >= 224 ? 26 : light >= 160 ? 24 : 19)) return 1;
+        }
+    }
+    return 0;
+}
+/* What the second port's other wires say: light missing and the trigger, or
+ * the paddle's button and its turn, highest bit first and inverted. A pad's
+ * buttons come on the first wire at the same time, as on the Famicom, where
+ * such devices had a port of their own. */
+static u8 port2_extras(void) {
+    if (gun_on) return (u8)((gun_sees() ? 0 : 0x08) | (gun_trigger ? 0x10 : 0));
+    if (paddle_on) {
+        u8 bit = paddle_shift & 0x80 ? 0 : 0x10;
+        paddle_shift = (u8)(paddle_shift << 1);
+        return (u8)(bit | (paddle_fire ? 0x08 : 0));
+    }
+    return 0;
+}
+/* The strobe takes in every pad's buttons. With a Four Score, pads 3 and 4
+ * follow 1 and 2, then a mark that says it is there. */
+static void controllers_latch(void) {
+    controller_shift = controller_state;
+    controller2_shift = controller2_state;
+    four_shift[0] = controller_state | (u32)four_pads[0] << 8 | 0xFF080000u;
+    four_shift[1] = controller2_state | (u32)four_pads[1] << 8 | 0xFF040000u;
+    paddle_shift = paddle_turn;
+}
 /* One button a read: A, B, Select, Start, up, down, left, right, then ones. */
 static u8 controller_read(u8 port) {
+    if (controller_strobe) controllers_latch();
+    if (four_score) {
+        u8 bit = four_shift[port] & 1;
+        four_shift[port] = four_shift[port] >> 1 | 0x80000000u;
+        return (u8)(bit | 0x40);
+    }
     u8 *shift = port ? &controller2_shift : &controller_shift;
-    if (controller_strobe) *shift = port ? controller2_state : controller_state;
     u8 r = *shift & 1;
+    if (port) r |= port2_extras();
     *shift = (u8)((*shift >> 1) | 0x80);
     return (u8)(r | 0x40); /* Upper open-bus bits remain approximate. */
 }
@@ -3199,10 +3253,7 @@ static void cpu_write_mapped(u16 addr, u8 val) {
         }
         if (addr == 0x4016) {
             u8 next = val & 1;
-            if (next || controller_strobe) {
-                controller_shift = controller_state;
-                controller2_shift = controller2_state;
-            }
+            if (next || controller_strobe) controllers_latch();
             controller_strobe = next;
             return;
         }
@@ -4559,6 +4610,7 @@ EXPORT void nes_init(void) {
 
     controller_state = controller_shift = controller2_state = controller2_shift =
         controller2_connected = controller_strobe = 0;
+    four_shift[0] = four_shift[1] = paddle_shift = 0;
     dmc_enable = dmc_irq = dmc_level = dmc_control = dmc_addr_reg = dmc_len_reg = 0;
     dmc_address = dmc_remaining = dmc_timer = 0;
     dmc_buffer = dmc_buffer_full = dmc_shift = 0;
@@ -4678,6 +4730,25 @@ EXPORT void nes_set_input(u8 val) { controller_state = val; }
 EXPORT void nes_set_input2(u32 val) {
     controller2_state = (u8)val;
     controller2_connected = (val & 0x100) != 0;
+}
+/* A Four Score, with the buttons of pads 3 and 4. */
+EXPORT void nes_set_four(u32 on, u32 pad3, u32 pad4) {
+    four_score = on != 0;
+    four_pads[0] = (u8)pad3;
+    four_pads[1] = (u8)pad4;
+}
+/* A Zapper in port 2: where it points (-1: away from the picture). */
+EXPORT void nes_set_gun(u32 on, s32 x, s32 y, u32 trigger) {
+    gun_on = on != 0;
+    gun_x = x;
+    gun_y = y;
+    gun_trigger = trigger != 0;
+}
+/* Arkanoid's paddle in port 2: how far it is turned, as it reports it. */
+EXPORT void nes_set_paddle(u32 on, u32 turn, u32 fire) {
+    paddle_on = on != 0;
+    paddle_turn = (u8)turn;
+    paddle_fire = fire != 0;
 }
 /* What follows is for test tools. */
 EXPORT u32 nes_get_unknown_opcode_count(void) { return unknown_opcodes; }

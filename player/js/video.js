@@ -407,13 +407,22 @@ export class Video {
   redraw() { if (this.last) this.show(this.last); }
 
   // A point on the page -> the picture's own pixels, or null off the picture.
-  toPicture(clientX, clientY) {
+  toPicture(clientX, clientY, beyond = false) {
     if (!this.src) return null;
     const L = this.#layout(), r = this.canvas.getBoundingClientRect(),
       dpr = window.devicePixelRatio || 1;
     const x = Math.floor(((clientX - r.left) * dpr - L.x) * this.src.width / L.w);
     const y = Math.floor(((clientY - r.top) * dpr - L.y) * this.src.height / L.h);
-    return x >= 0 && y >= 0 && x < this.src.width && y < this.src.height ? { x, y } : null;
+    const inside = x >= 0 && y >= 0 && x < this.src.width && y < this.src.height;
+    return inside || beyond ? { x, y } : null;
+  }
+
+  // How many of the console's dots a pixel of the page covers, for a mouse.
+  // The Super Nintendo's picture comes with its dots doubled across.
+  dotsPerPixel() {
+    if (!this.src) return { x: 1, y: 1 };
+    const L = this.#layout(), dpr = window.devicePixelRatio || 1;
+    return { x: 256 * dpr / L.w, y: 224 * dpr / L.h };
   }
 
   // Black, when no game runs.

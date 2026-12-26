@@ -38,6 +38,17 @@ s32 emu_fail(s32 code, const char *message);
 void emu_note(const char *kind, u32 detail);
 EMU_EXPORT const char *emu_notes(void);
 
+/* ---- Accessories (optional exports; see docs/CORE_INTERFACE.md) ----
+ * What emu_set_device(port, kind) can plug in, and emu_wanted_device answers
+ * for the game loaded. */
+enum {
+    EMU_DEV_PAD,            /* the console's own controller */
+    EMU_DEV_GUN,            /* the Zapper or the Super Scope */
+    EMU_DEV_MOUSE,          /* the Super Nintendo's mouse */
+    EMU_DEV_MORE_PADS,      /* an adapter for more controllers */
+    EMU_DEV_PADDLE          /* Arkanoid's paddle */
+};
+
 /* ---- Cheats (optional exports; see docs/CORE_INTERFACE.md) ----
  * A core with cheats exports, besides emu_rom_unpatch below:
  *   u32 emu_ram_count()         blocks of RAM a game's values can be in

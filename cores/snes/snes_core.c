@@ -28,7 +28,7 @@ SNES g;
  *   fw_prog fw_data fw_have prog drom nec_on nec_select nec_chip nec_lle
  *   page_kind page_off page_at chips rom rom_size sram_mask fx_rom fx_rom_size
  *   fx_rom_mask fx_ram_mask fx_on sa1_rom sa1_rom_size sa1_rom_mask bw_mask
- *   sa1_on normal_speed
+ *   sa1_on normal_speed wanted
  *                          the game file, and the memory map and facts
  *                          derived from it at load; checked on state load
  *   kind at sp_rom sp_size arm_rom arm_have arm_on clock_on_board arm_on_board
@@ -45,9 +45,10 @@ SNES g;
  *   snes_audio_frames
  *                          output, rewritten every frame
  *   snes_channel_volume channel_names overclock oc_pct oc_frac oc_hold scope_on
- *   scope_buttons scope_x scope_y gun_line gun_dot
- *                          host audio, speed and Super Scope settings and
- *                          aim (set before every frame), fixed names, and
+ *   scope_buttons scope_x scope_y gun_line gun_dot tap_on tap_keys mouse_port
+ *   mouse_buttons
+ *                          host audio, speed and accessory settings, aim and
+ *                          pads (set before every frame), fixed names, and
  *                          overclock remainders, cleared as a frame starts
  *   wrap0 cp on_sa1
  *                          scratch within one CPU instruction: which CPU
@@ -77,6 +78,7 @@ SNES g;
  *   state_buf state_new state_max wram_scratch pending_input info
  *   snes_framebuffer snes_frame_height snes_interlaced pieces snes_audio
  *   snes_audio_frames snes_channel_volume channel_names overclock oc_pct
+ *   tap_on tap_keys mouse_port mouse_buttons wanted
  *   oc_frac oc_hold scope_on scope_buttons scope_x scope_y gun_line gun_dot
  *   normal_speed wrap0 bg_line obj_line win_mask rank need part drawn wide main
  *   sub spread spread_ready gauss gauss_ready msg debug_regs debug_info debug_trace
@@ -92,7 +94,7 @@ static EmuInfo info = {
     SNES_AUDIO_RATE,
     EMU_BTN_UP | EMU_BTN_DOWN | EMU_BTN_LEFT | EMU_BTN_RIGHT | EMU_BTN_A | EMU_BTN_B |
         EMU_BTN_X | EMU_BTN_Y | EMU_BTN_L | EMU_BTN_R | EMU_BTN_START | EMU_BTN_SELECT,
-    2,
+    5,                             /* 3 to 5 only with a multitap */
     EMU_BIOS_OPTIONAL,             /* the Cx4's data ROM, used by Mega Man X2 and X3 */
 };
 
@@ -102,11 +104,11 @@ static const u8 *rom_data;
 static u32 rom_len;
 static u32 loaded;
 static u32 rom_hash[2];
-static u32 overclock = 100, normal_speed;
+static u32 overclock = 100, normal_speed, wanted;
 static u32 cart_map_mode, cart_sram, cart_battery, cart_pal;
 static u32 cart_fx, cart_sa1, cart_dsp, cart_cx4, cart_obc1, dsp_chip, cart_sdd1, cart_spc,
     cart_arm;
-static u32 pending_input[2];
+static u32 pending_input[5];
 static u8 *state_buf;
 static SNES *state_new;          /* a state being loaded, until it is checked */
 static u32 state_max;
@@ -450,6 +452,11 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     if (!state_buf || !state_new || !wram_scratch)
         return emu_fail(EMU_ERR_MEMORY, "Out of memory.");
     power_on();
+    wanted = title_is(b, "MARIOPAINT") ? EMU_DEV_MOUSE
+        : title_is(b, "SUPER SCOPE 6") || title_is(b, "YOSHI'S SAFARI")
+            || title_is(b, "BATTLE CLASH") || title_is(b, "METAL COMBAT")
+            || title_is(b, "BAZOOKA BLITZKRIEG") || title_is(b, "X ZONE") ? EMU_DEV_GUN
+        : EMU_DEV_PAD;
     normal_speed = title_is(b, "Aero the Acro-Bat  ") || title_is(b, "CHESTER CHEETAH WILD,")
         || title_is(b, "INTERNATIONAL.CRICKET");
     loaded = 1;
@@ -468,7 +475,7 @@ EMU_EXPORT void emu_reset(u32 hard) {
 }
 
 EMU_EXPORT void emu_set_input(u32 port, u32 buttons) {
-    if (port < 2) pending_input[port] = buttons;
+    if (port < 5) pending_input[port] = buttons;
 }
 
 /* Virtual pad -> the SNES pad's 16 bits, as the console reads them. */
@@ -502,9 +509,23 @@ static u32 snes_buttons(u32 b) {
 static u32 scope_on, scope_buttons;
 static s32 scope_x = -1, scope_y = -1;
 
+/* What is in a port instead of a pad, by the numbers of emu_common.h: a mouse
+ * in either, a Super Scope or a multitap in the second. For a mouse
+ * emu_set_pointer gives how far it moved since the last frame (picture dots,
+ * right and down) and its buttons: 1 left, 2 right. */
 EMU_EXPORT void emu_set_device(u32 port, u32 kind) {
-    if (port == 1) scope_on = kind == 1;
+    if (port > 1) return;
+    if (kind == EMU_DEV_MOUSE) {
+        if (mouse_port != port + 1) scope_x = scope_y = 0;
+        mouse_port = port + 1;
+    } else if (mouse_port == port + 1) mouse_port = 0;
+    if (port == 0) return;
+    scope_on = kind == EMU_DEV_GUN;
+    tap_on = kind == EMU_DEV_MORE_PADS;
 }
+/* What the loaded game needs to be played at all: a mouse, a Super Scope, or
+ * just pads. */
+EMU_EXPORT u32 emu_wanted_device(void) { return wanted; }
 
 EMU_EXPORT void emu_set_pointer(s32 x, s32 y, u32 buttons) {
     scope_x = x; scope_y = y; scope_buttons = buttons;
@@ -521,14 +542,24 @@ static u32 scope_word(void) {
            (b & 8 ? 0x1000u : 0) | (off ? 0x0200u : 0) | 0xFFu;
 }
 
+/* A movement the game hasn't read yet; it never adds up without end. */
+static s16 moved(s32 d) { return (s16)(d < -127 ? -127 : d > 127 ? 127 : d); }
+
 /* A frame ends when V-Blank starts (or after two frames' time, if it
  * never does). */
 EMU_EXPORT void emu_run_frame(void) {
-    u32 limit;
+    u32 limit, i;
     if (!loaded) return;
     g.keys[0] = snes_buttons(pending_input[0]);
     gun_line = 0;
     g.keys[1] = scope_on ? scope_word() : snes_buttons(pending_input[1]);
+    for (i = 0; i < 3; i++) tap_keys[i] = snes_buttons(pending_input[i + 2]);
+    if (mouse_port) {
+        g.mouse_x = moved(g.mouse_x + scope_x);
+        g.mouse_y = moved(g.mouse_y + scope_y);
+        mouse_buttons = scope_buttons;
+        scope_x = scope_y = 0;
+    }
     bus_after_load();                   /* the gun's event may have moved */
     oc_pct = g.oc_wait || normal_speed ? 100 : overclock;
     if (g.oc_wait) g.oc_wait--;

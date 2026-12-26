@@ -250,6 +250,9 @@ typedef struct SNES {
     u8 joy_latch, pad2[3];
     u32 auto_joy_end;               /* cycles_run when the auto read finishes */
     u32 keys[2];                    /* SNES pad bits for each port */
+    u32 tap_shift[3];               /* pads 3 to 5 on a multitap, as joy_shift */
+    s16 mouse_x, mouse_y;           /* how far the mouse moved since it was read */
+    u8 mouse_speed, pad_mouse[3];   /* 0 to 2, set by the game */
     u8 mdma_en, hdma_en, pad3[2];
     Dma dma[8];
     u32 wram_addr;
@@ -311,6 +314,8 @@ extern u32 oc_pct;                  /* overclock: the CPU's speed in percent */
 void oc_irq(void);
 void oc_restart(void);
 extern u32 gun_line, gun_dot;       /* where the Super Scope points */
+extern u32 tap_on, tap_keys[3];     /* a multitap in port 2, and pads 3 to 5 */
+extern u32 mouse_port, mouse_buttons;   /* 1 or 2, or 0 for no mouse */
 void timing_reset(void);
 void dma_resume(void);              /* a DMA that was paused when a frame ended */
 u32  cpu_irq_line(void);

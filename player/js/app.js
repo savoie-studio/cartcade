@@ -11,6 +11,7 @@ import { writeBackup, readBackup } from './backup.js';
 import { Input, BUTTONS, buttonLabel, STICK_BITS, KEYBOARD, padKey, describeBinding,
   describePadButton } from './input.js';
 import { TouchPad } from './touch.js';
+import { ACCESSORIES, accessoryFor, Pointer } from './accessories.js';
 import { BigMenu } from './menu.js';
 import { Video, FILTERS, CABLES, PRESETS, thumbnail } from './video.js';
 import { Audio, AUDIO_FILTERS } from './audio.js';
@@ -34,7 +35,7 @@ const DEFAULTS = {
   lcdColors: {}, tvCable: 'off', ghosting: false, ownLook: {},
   audioFilter: 'off', volume: 0.8, muted: false, channelVolumes: {},
   slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
-  gbModel: 0, nesRegion: 0, snesPort2: 'pad', scopeTurbo: false,
+  gbModel: 0, nesRegion: 0, nesDevice: 'auto', snesDevice: 'auto', scopeTurbo: false,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
   fastMute: false,
@@ -50,7 +51,10 @@ settings.fastSpeed = Math.max(FAST_MIN,
 
 const video = new Video($('screen'));
 const audio = new Audio();
-const input = new Input(settings, () => { persist(); renderControls(); applyPaks(); });
+const input = new Input(settings, () => {
+  persist(); applyAccessory(); renderControls(); applyPaks();
+});
+const pointer = new Pointer($('screen'), video);
 
 // The running game. null when nothing is loaded.
 let session = null;
@@ -175,7 +179,7 @@ async function startGame({ name, bytes, system, from }) {
   applyCrop();
   applyChannelVolumes();
   core.setOverclock(settings.overclock);
-  applyPort2();
+  applyAccessory();
   if (core.hasPaks()) {
     paused = true;                      // not a frame before its Transfer Paks are filled
     for (let port = 0; port < core.info.ports; port++) saveNote += await restoreCart(port);
@@ -260,7 +264,7 @@ async function closeGame() {
   session = null;
   fast = false;
   applyMute();
-  $('screen').classList.remove('aiming');
+  pointer.use('');
   $('extras').hidden = true;
   camera.stop();
   stopRumble();
@@ -347,13 +351,15 @@ function loop(t) {
   let ran = 0;
   while (ran < due && ran < 4 * speed && !(fast && ran && performance.now() - began > budget)) {
     const masks = input.poll(core.info.system_id, core.info.ports);
+    // A mouse in port 1 leaves port 2 to player 1.
+    if (session.device === 'mouse') masks.splice(0, 2, 0, masks[0] | masks[1]);
     masks.forEach((mask, port) => core.setInput(port, mask & core.info.buttons & ~STICK_BITS));
     if (core.info.buttons & STICK_BITS)
       masks.forEach((_, port) => {
         const s = input.stick(core.info.system_id, port);
         core.setStick(port, s.x, s.y);
       });
-    if (session.scope) core.setPointer(aim.x, aim.y, aim.buttons | (settings.scopeTurbo ? 4 : 0));
+    pointer.frame(core, settings.scopeTurbo);
     session.cheats?.engine.run();
     beforeFrame();
     core.runFrame();
@@ -454,6 +460,7 @@ function setPaused(p) {
   if (!session) return;
   paused = p;
   if (p) audio.suspend(); else { audio.clear(); audio.resume(); }
+  if (p) pointer.release();
   resetMeter();
   updateUi();
 }
@@ -670,8 +677,8 @@ function padLabel(pad) {
 
 // System, then Device 1 (the keyboard or the first controller) and its
 // buttons, then Device 2 where the system has a second port: the second
-// controller or, on the SNES, the Super Scope. A one-port system's only
-// device is just "Device".
+// controller or an accessory (accessories.js). A one-port system's only device
+// is just "Device".
 function renderControls() {
   const systemId = mappingSystem();
   const system = systemById(systemId);
@@ -697,14 +704,24 @@ function renderControls() {
   if (!two) return;
 
   const d2 = $('device2');
-  d2.replaceChildren(new Option(pads[1] ? padLabel(pads[1]) : 'Second controller (not connected)',
-    'pad'));
-  if (systemId === 'snes') d2.add(new Option('Super Scope (mouse)', 'scope'));
-  d2.value = systemId === 'snes' && settings.snesPort2 === 'scope' ? 'scope' : 'pad';
-  const scope = d2.value === 'scope';
-  const pad2 = scope ? null : pads[1];
-  $('scope-row').hidden = $('scope-note').hidden = !scope;
-  $('pad2-note').hidden = scope || !!pads[1];
+  const second = pads[1] ? padLabel(pads[1]) : 'Second controller (not connected)';
+  d2.replaceChildren(new Option(second, 'pad'));
+  const all = ACCESSORIES[systemId], used = !all ? 'pad' : live ? session.device
+    : accessoryFor(systemId, settings[`${systemId}Device`], 0, pads.length);
+  if (all) {
+    const chosen = settings[`${systemId}Device`];
+    const now = used === 'pad' ? second : all[used].label;
+    d2.prepend(new Option(`Automatic: ${now}`, 'auto'));
+    for (const [id, a] of Object.entries(all)) if (id !== 'pad') d2.add(new Option(a.label, id));
+    d2.value = all[chosen] ? chosen : 'auto';
+  }
+  // The Zapper and the paddle leave room for a pad (see nes.c).
+  const taken = systemId === 'snes' && (used === 'gun' || used === 'mouse2');
+  const pad2 = taken ? null : pads[1], note = all?.[used].note;
+  $('scope-row').hidden = systemId !== 'snes' || used !== 'gun';
+  $('accessory-note').hidden = !note;
+  $('accessory-note').textContent = note ?? '';
+  $('pad2-note').hidden = used !== 'pad' || !!pads[1];
   $('mapping2').hidden = $('mapping2-buttons').hidden = !pad2;
   $('device2-note').hidden = !pad2 || !input.layoutUnknown(padKey(pad2), systemId);
   if (pad2) renderMapping($('mapping2'), padKey(pad2), systemId, mask);
@@ -1688,12 +1705,11 @@ function initSettingsUi() {
   };
 
   $('device2').onchange = () => {
-    if (mappingSystem() === 'snes') {
-      settings.snesPort2 = $('device2').value; persist();
-      applyPort2();
-      status(settings.snesPort2 === 'scope' ? 'Super Scope in SNES port 2: aim with the mouse.'
-          : 'Controller in SNES port 2.', 'ok');
-    }
+    const systemId = mappingSystem(), choice = $('device2').value;
+    if (systemId === 'nes') settings.nesDevice = choice;
+    if (systemId === 'snes') settings.snesDevice = choice;
+    persist();
+    applyAccessory();
     renderControls();
   };
   const tm = $('tilt-mouse');
@@ -2163,23 +2179,18 @@ const startAudio = () => {
     });
 };
 
-// ---------------------------------------------------- the Super Scope
-// The Super Scope (SNES port 2): the mouse over the picture aims it.
-// aim.x/y are the core's output pixels, -1 when the mouse is off the picture.
-const aim = { x: -1, y: -1, buttons: 0 };
-function applyPort2() {
-  if (!session) return;
-  const on = session.system.id === 'snes' && settings.snesPort2 === 'scope' &&
-    session.core.hasPointer();
-  session.scope = on;
-  session.core.setDevice(1, on ? 1 : 0);
-  $('screen').classList.toggle('aiming', on);
-}
-
-// Where on the picture the mouse points; -1 when it is off the picture.
-function aimAt(ev) {
-  const p = video.toPicture(ev.clientX, ev.clientY);
-  aim.x = p ? p.x : -1; aim.y = p ? p.y : -1;
+// ------------------------------------------------- accessories
+// Puts the chosen accessory in the console's ports, or the one that suits the
+// game (accessories.js).
+function applyAccessory() {
+  const all = ACCESSORIES[session?.system.id];
+  if (!all) { pointer.use(''); return; }
+  const { core, system } = session;
+  session.device = accessoryFor(system.id, settings[`${system.id}Device`], core.wantedDevice(),
+    input.pads().length);
+  const { ports, mouse } = all[session.device];
+  ports.forEach((kind, port) => core.setDevice(port, kind));
+  pointer.use(mouse ?? '');
 }
 const screenEl = $('screen');
 
@@ -2468,22 +2479,6 @@ $('camera-webcam').onclick = async () => {
   showCamera();
 };
 $('camera-stop').onclick = () => { camera.stop(); showCamera(); };
-
-screenEl.addEventListener('pointermove', aimAt);
-screenEl.addEventListener('pointerleave', () => { aim.x = aim.y = -1; aim.buttons = 0; });
-screenEl.addEventListener('pointerdown', ev => {
-  if (!session?.scope) return;
-  aimAt(ev);
-  // Fire 1, Cursor 2, Pause 8.
-  aim.buttons |= ev.button === 2 ? 2 : ev.button === 1 || ev.shiftKey ? 8 : 1;
-  screenEl.setPointerCapture?.(ev.pointerId);
-  ev.preventDefault();
-});
-screenEl.addEventListener('pointerup', ev => {
-  if (!session?.scope) return;
-  aim.buttons &= ~(ev.button === 2 ? 2 : ev.button === 1 ? 8 : 1 | 8);
-});
-screenEl.addEventListener('contextmenu', ev => { if (session?.scope) ev.preventDefault(); });
 
 // ----------------------------------------------------- the page itself
 // Clicks and keys that may start the sound.

@@ -2,6 +2,9 @@
 
 ## Next
 
+- NES: the Zapper, aimed and fired with the mouse (Duck Hunt, Hogan's Alley, Wild Gunman and others), Arkanoid's paddle, and the Four Score for up to four players.
+- Super Nintendo: the mouse (Mario Paint) and the multitap for up to five players (Super Bomberman and others).
+- Accessories are plugged in by themselves for the games that need them, and can be chosen under Controls.
 - Fast forward has a speed slider, 2 to 10 times normal, under Speed and in the big menu. A game too heavy for the chosen speed now runs as fast as it smoothly can, where the picture and sound used to break up. Its sound can be muted.
 - Fast forward no longer speeds up a cartridge's clock: the time of day in Pokémon Gold, Silver and Crystal and others stays right.
 - CPU overclock, from a check of every game at 150% and 200%:

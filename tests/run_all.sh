@@ -106,6 +106,7 @@ nes_contract() {
   node tests/library_scan.mjs
   node tests/backup.mjs
   node tests/clock.mjs
+  node tests/accessories.mjs
   node tests/cartridges.mjs
 
   echo "== Cheats: codes, value search, NES core"

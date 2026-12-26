@@ -15,7 +15,7 @@
 #define NES_FPS_DEN 655171u
 #define PAL_FPS_NUM 53203425u   /* 50.0070 */
 #define PAL_FPS_DEN 1063920u
-#define NES_PORTS 2
+#define NES_PORTS 4         /* 3 and 4 only with a Four Score */
 
 static EmuInfo info = {
     EMU_API_VERSION, sizeof(EmuInfo),
@@ -99,7 +99,7 @@ static EmuInfo info = {
     X(raster_prefix) X(raster_scratch) X(raster_prefix_len) X(raster_origin_x) \
     /* controllers */ \
     X(controller_state) X(controller_shift) X(controller2_state) X(controller2_shift) \
-    X(controller2_connected) X(controller_strobe) \
+    X(controller2_connected) X(controller_strobe) X(four_shift) X(paddle_shift) \
     /* APU */ \
     X(pulse1) X(pulse2) X(triangle) X(noise) \
     X(dmc_enable) X(dmc_irq) X(dmc_level) X(dmc_control) X(dmc_addr_reg) X(dmc_len_reg) \
@@ -125,7 +125,12 @@ static EmuInfo info = {
  *   loaded rom_hash normal_speed save_size
  *                             the loaded game, fixed at load; the hash is
  *                             saved in the ROMH chunk and checked
- *   pending_input             the host's buttons for the next frame
+ *   pending_input device pointer_x pointer_y pointer_buttons
+ *   four_score four_pads gun_on gun_trigger gun_x gun_y paddle_on paddle_turn
+ *   paddle_fire
+ *                             what the host plugs in, a host setting, and its
+ *                             buttons and aim for the next frame
+ *   wanted                    what the game's file says it is played with
  *   video_ptr audio_stereo audio_count
  *                             frame output, rewritten every frame
  *   state_buf state_new state_max save_scratch vrc7_new
@@ -148,6 +153,8 @@ static EmuInfo info = {
  * NES_STATE_EXCLUDED: rom_input prg_rom chr_rom vrc7_sound vrc7_tuned framebuffer
  *   audio_buf bus_flat_memory chan_vol
  *   loaded rom_hash normal_speed save_size pending_input video_ptr audio_stereo
+ *   device pointer_x pointer_y pointer_buttons wanted four_score four_pads
+ *   gun_on gun_trigger gun_x gun_y paddle_on paddle_turn paddle_fire
  *   audio_count state_buf state_new state_max save_scratch vrc7_new message channel_names
  *   pal region_choice pre_line info
  *   oc_extra oc_left rom_cheats rom_cheat_count
@@ -170,6 +177,9 @@ static u8 normal_speed;          /* a game that never runs overclocked */
 static u32 rom_hash[2];          /* FNV-1a 64-bit of the ROM file, as two halves */
 static u32 save_size;            /* battery-backed bytes; 0 if no battery */
 static u32 pending_input[NES_PORTS];
+static u32 device, wanted;       /* EMU_DEV_ kinds: plugged in; the game's own */
+static s32 pointer_x = -1, pointer_y = -1;
+static u32 pointer_buttons;
 static u8 *video_ptr;
 static s16 audio_stereo[AUDIO_SAMPLES * 2];
 static u32 audio_count;
@@ -278,6 +288,13 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     for (i = 0; i < size; i++) h = (h ^ rom_input[i]) * 1099511628211ull;
     rom_hash[0] = (u32)h;
     rom_hash[1] = (u32)(h >> 32);
+    /* Byte 15 of an NES 2.0 header names what the game is played with: 7 to 9
+     * a Zapper, 15 Arkanoid's paddle, 42 Super Mario Bros. + Duck Hunt. */
+    if ((rom_input[7] & 0x0C) == 8) {
+        u32 with = rom_input[15] & 0x3F;
+        if ((with >= 7 && with <= 9) || with == 42) wanted = EMU_DEV_GUN;
+        if (with == 15) wanted = EMU_DEV_PADDLE;
+    }
     /* Only battery-backed memory is a game save. */
     save_size = (rom_input[6] & 2) ? nes_get_prgram_size() : 0;
     state_max = emu_state_size_for(NES_STATE_BYTES + sizeof rom_hash + sizeof vrc7_sound, 4)
@@ -333,11 +350,36 @@ static u8 nes_buttons(u32 b) {
     return out;
 }
 
+/* What is in port 2, a host setting: a pad, the Zapper, Arkanoid's paddle or
+ * a Four Score, which takes both ports and four pads (see emu_common.h). */
+EMU_EXPORT void emu_set_device(u32 port, u32 kind) {
+    if (port == 1) device = kind;
+}
+EMU_EXPORT u32 emu_wanted_device(void) { return wanted; }
+/* Where the Zapper points and its trigger (1); for the paddle, x turns it. */
+EMU_EXPORT void emu_set_pointer(s32 x, s32 y, u32 buttons) {
+    pointer_x = x;
+    pointer_y = y;
+    pointer_buttons = buttons;
+}
+
+/* What the paddle reports: $62 to $102 over its whole turn, of which the game
+ * sees the low byte. One step moves Arkanoid's ship by a dot, and $62 has its
+ * middle at dot 33, so it stays under the pointer. */
+static u32 paddle_at(s32 x) {
+    x -= 33;
+    return 0x62 + (u32)(x < 0 ? 0 : x > 0xA0 ? 0xA0 : x);
+}
+
 EMU_EXPORT void emu_run_frame(void) {
     u32 i;
     if (!loaded) return;
     nes_set_input(nes_buttons(pending_input[0]));
     nes_set_input2(0x100u | nes_buttons(pending_input[1])); /* a pad is always in port 2 */
+    nes_set_four(device == EMU_DEV_MORE_PADS, nes_buttons(pending_input[2]),
+                 nes_buttons(pending_input[3]));
+    nes_set_gun(device == EMU_DEV_GUN, pointer_x, pointer_y, pointer_buttons & 1);
+    nes_set_paddle(device == EMU_DEV_PADDLE, paddle_at(pointer_x), pointer_buttons & 1);
     nes_run_frame();
     video_ptr = (u8 *)(unsigned long)nes_get_framebuffer_ptr();
     audio_count = apu_sample_idx;

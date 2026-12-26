@@ -45,7 +45,7 @@ export const CORE_INFO = {
     "core_version": "1.0.0",
     "bios": 0,
     "buttons": 3135,
-    "ports": 2,
+    "ports": 4,
     "channels": [
       "Pulse 1",
       "Pulse 2",
@@ -60,7 +60,7 @@ export const CORE_INFO = {
     "core_version": "1.0.0",
     "bios": 1,
     "buttons": 4095,
-    "ports": 2,
+    "ports": 5,
     "channels": [
       "Voice 1",
       "Voice 2",

@@ -92,6 +92,9 @@ function compile(url) {
   return modules.get(url);
 }
 
+// What emu_set_device can put in a controller port (see emu_common.h).
+export const DEVICE = { PAD: 0, GUN: 1, MOUSE: 2, MORE_PADS: 3, PADDLE: 4 };
+
 export class Core {
   // A new instance for every game: cores never unload or free memory.
   static async create(url) {
@@ -206,11 +209,12 @@ export class Core {
     return !!this.e.emu_gb_cart_advance(port,
       Math.max(0, Math.min(0xFFFFFFFF, Math.floor(seconds))));
   }
-  // A light gun or other pointing device in a port, where the core has one
-  // (the Super Nintendo's Super Scope in port 2): kind 1, or 0 for a pad.
-  hasPointer() { return !!this.e.emu_set_pointer; }
+  // What is in a controller port, where the core has more than pads (a
+  // DEVICE), and the one the game loaded is made for.
   setDevice(port, kind) { this.e.emu_set_device?.(port, kind); }
-  // x, y in the core's output pixels (-1: pointing away from the picture).
+  wantedDevice() { return this.e.emu_wanted_device?.() ?? 0; }
+  // x, y in the core's output pixels (-1: pointing away from the picture);
+  // for a mouse, how far it moved.
   setPointer(x, y, buttons) { this.e.emu_set_pointer?.(x | 0, y | 0, buttons >>> 0); }
   runFrame() { this.e.emu_run_frame(); }
   // Runs frames that never happened, for a look at the picture they end
