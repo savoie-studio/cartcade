@@ -6,7 +6,7 @@
 // loops over the same stretch of the Count register, first with its timer
 // far away, then with it near, and leaves both numbers at 80300000. It does
 // so as it starts, where every game runs at normal speed, and again 3.5
-// seconds later. Two games have a highest speed.
+// seconds later. Three games have a highest speed.
 //
 // Usage: node tests/n64_overclock.mjs [core.wasm]
 import { setFlagsFromString } from 'node:v8';
@@ -73,7 +73,8 @@ const [usual] = await loops('NDOE', 100);
 for (const [id, percent, far, close] of [
     ['NDOE', 100, 1, 1], ['NDOE', 200, 2, 1], ['NDOP', 200, 2, 1], ['NDOE', 150, 32 / 21, 1],
     ['NXXE', 100, 1, 1], ['NXXE', 200, 2, 2],
-    ['NOFE', 200, 1, 1], ['NH5E', 150, 32 / 21, 32 / 21], ['NH5E', 400, 32 / 21, 32 / 21],
+    ['NOFE', 200, 1, 1], ['NDQE', 200, 1, 1],
+    ['NH5E', 150, 32 / 21, 32 / 21], ['NH5E', 400, 32 / 21, 32 / 21],
     ['NXXE', 400, 4, 4],
   ]) {
   const [first, second, a, b] = await loops(id, percent);
@@ -83,4 +84,4 @@ for (const [id, percent, far, close] of [
   near(b, usual * close, `${id} at ${percent}%, the timer near`);
 }
 console.log('PASS  Nintendo 64: the overclock waits for a near timer in Donkey Kong 64 only, and ' +
-  'for the start-up in every game; two games have a highest speed');
+  'for the start-up in every game; three games have a highest speed');

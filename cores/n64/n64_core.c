@@ -205,10 +205,11 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     state_new = (N64 *)emu_alloc(sizeof(N64));
     if (!state_buf || !state_new) return emu_fail(EMU_ERR_MEMORY, "Out of memory.");
     cart_find_save();
-    /* Donkey Kong 64, Off Road Challenge and Nagano Winter Olympics '98: see
-     * emu_set_overclock. */
+    /* Donkey Kong 64, Off Road Challenge, Goin' Quackers and Nagano Winter
+     * Olympics '98: see emu_set_overclock. */
     overclock_waits = rom[0x3C ^ 3] == 'D' && rom[0x3D ^ 3] == 'O';
-    overclock_cost = rom[0x3C ^ 3] == 'O' && rom[0x3D ^ 3] == 'F' ? 32
+    overclock_cost = (rom[0x3C ^ 3] == 'O' && rom[0x3D ^ 3] == 'F')
+            || (rom[0x3C ^ 3] == 'D' && rom[0x3D ^ 3] == 'Q') ? 32
         : rom[0x3C ^ 3] == 'H' && rom[0x3D ^ 3] == '5' ? 21 : 8;
     power_on(1);
     pak_format();
@@ -271,8 +272,13 @@ static u32 pad_bits(u32 b) {
  *
  * Off Road Challenge always runs at normal speed. It draws no more pictures
  * when faster, but from 115% it starts sounds quicker than it ends them, until
- * a race is all noise. Nagano Winter Olympics '98 goes up to 150%: past that
- * its sound program can lose its place and stop. */
+ * a race is all noise. Donald Duck: Goin' Quackers always runs at normal speed
+ * too. It marks an animation when it draws the same step of it twice, which
+ * happens from about 30 pictures a second, and a marked animation doesn't tell
+ * Donald's script that it has ended. After the talk with Gyro at the start,
+ * where the console draws 20, he then stood still for good, from 125% on.
+ * Nagano Winter Olympics '98 goes up to 150%: past that its sound program can
+ * lose its place and stop. */
 EMU_EXPORT void emu_set_overclock(u32 percent) {
     percent = percent < 100 ? 100 : percent > 400 ? 400 : percent;
     cost_wanted = (s32)((3200 + percent / 2) / percent);

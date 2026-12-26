@@ -2,6 +2,7 @@
 
 ## Next
 
+- Nintendo 64: Donald Duck: Goin' Quackers always runs at normal speed. With the CPU overclock, Donald could freeze for good after a conversation.
 - New layout: one slim bar with pause, fast forward, save and load, and settings in four tabs instead of one long list.
 - TV view: large text and full screen for the couch, worked entirely with a controller. Press both sticks in (or F2) for the menu.
 - Touch buttons for phones and tablets, with each system's own buttons, upright and sideways.
