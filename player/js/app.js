@@ -10,6 +10,7 @@ import { saves, states, biosFiles, library, cheats, loadSettings, saveSettings, 
 import { writeBackup, readBackup } from './backup.js';
 import { Input, BUTTONS, buttonLabel, STICK_BITS, KEYBOARD, padKey, describeBinding,
   describePadButton } from './input.js';
+import { TouchPad } from './touch.js';
 import { BigMenu } from './menu.js';
 import { Video, FILTERS, CABLES, PRESETS, thumbnail } from './video.js';
 import { Audio, AUDIO_FILTERS } from './audio.js';
@@ -35,7 +36,7 @@ const DEFAULTS = {
   slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
   gbModel: 0, nesRegion: 0, snesPort2: 'pad', scopeTurbo: false,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
-  nesEdges: false, panelTab: 'game',
+  nesEdges: false, panelTab: 'game', touchButtons: 'auto',
 };
 const FAST_SPEED = 3;   // fast forward runs at three times normal speed
 
@@ -63,6 +64,8 @@ let vsyncs = 0;
 let loading = false;           // a game or a backup is being opened
 let fast = false;
 let tvView = false;            // see the big menu
+let touchView = false;         // see touch
+let touchPanel = false;        // the settings are open over the touch view
 // Speed over the last second, for the badge: frames run / frames due.
 const meter = { frames: 0, time: 0, pct: 100 };
 
@@ -1507,6 +1510,8 @@ function updateUi() {
   $('fast').disabled = !on;
   $('fast').setAttribute('aria-pressed', String(on && fast));
   $('fast').classList.toggle('active', on && fast);
+  $('touch-fast').setAttribute('aria-pressed', String(on && fast));
+  applyTouch();
   $('paused-badge').hidden = !(on && paused);
   $('placeholder').hidden = on;
   $('game-title').textContent = on ? `${session.core.info.system_name} — ${session.name}` : '';
@@ -1722,17 +1727,23 @@ $('close-game').onclick = async () => {
 
 // The settings panel opens and closes; closed, the game has the window.
 function applyPanel() {
-  $('panel').hidden = tvView || !settings.panelOpen;
-  $('panel-toggle').setAttribute('aria-expanded', String(settings.panelOpen));
-  if (settings.panelOpen) $('toast').hidden = true;
+  const open = !tvView && (touchView ? touchPanel : settings.panelOpen);
+  $('panel').hidden = !open;
+  $('panel-toggle').setAttribute('aria-expanded', String(open));
+  if (open) $('toast').hidden = true;
   requestAnimationFrame(() => video.redraw());
 }
 $('panel-toggle').onclick = () => {
-  settings.panelOpen = !settings.panelOpen;
-  persist();
+  if (touchView) touchPanel = !touchPanel;
+  else {
+    settings.panelOpen = !settings.panelOpen;
+    persist();
+  }
   applyPanel();
 };
 applyPanel();
+// Only shown in the touch view, where the settings cover the game.
+$('panel-close').onclick = () => { touchPanel = false; applyPanel(); };
 
 // The panel's tabs: one shows the parts of the panel that name it.
 function showTab(name) {
@@ -2054,6 +2065,48 @@ async function captureShortcut(action, row, kind) {
 }
 $('hotkeys-reset').onclick = () => { settings.hotkeys = {}; persist(); applyHotkeys(); };
 applyHotkeys();
+
+// ------------------------------------------------------------ touch
+// On a phone or tablet: buttons on the screen while a game runs, with the bar
+// and the panel out of the way. Left to itself this starts with a touch and
+// ends when a key or a controller is used.
+const touchPad = new TouchPad($('touch-pad'), input);
+let touched = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+
+// Shows what the touch view needs now, after a game or the choice changed.
+function applyTouch() {
+  const choice = settings.touchButtons, on = choice === 'on' || (choice !== 'off' && touched);
+  const buttons = on && !!session;
+  if (buttons) {
+    const { system_id: id, buttons: mask } = session.core.info;
+    touchPad.build(id, BUTTONS.filter((_, bit) => mask >> bit & 1));
+  } else touchPad.release();
+  $('touch').hidden = !buttons;
+  document.body.classList.toggle('touch', on);
+  document.body.classList.toggle('playing', buttons);
+  if (on === touchView) return;
+  touchView = on;
+  touchPanel = false;
+  applyPanel();
+}
+window.addEventListener('pointerdown', ev => {
+  if (ev.pointerType !== 'touch' || touched) return;
+  touched = true;
+  applyTouch();
+}, { capture: true });
+input.onDevice = () => {
+  if (!touched) return;
+  touched = false;
+  applyTouch();
+};
+$('touch-menu').onclick = () => openMenu('menu');
+$('touch-fast').onclick = () => setFast(!fast);
+$('touch-buttons').value = settings.touchButtons;
+$('touch-buttons').onchange = ev => {
+  settings.touchButtons = ev.target.value;
+  persist();
+  applyTouch();
+};
 
 // ------------------------------------------------- starting the sound
 // Sound may only start after a user gesture.
@@ -2436,7 +2489,8 @@ window.addEventListener('dragover', ev => {
 });
 window.addEventListener('drop', ev => { if (dragsFiles(ev)) ev.preventDefault(); });
 
-window.addEventListener('resize', () => video.redraw());
+// Any change of the picture's room, such as a phone being turned.
+new ResizeObserver(() => video.redraw()).observe(screenEl);
 
 // ------------------------------------------------------------ library
 // Folders the user adds (see library.js). lib.files: folder id -> Map of
@@ -2740,6 +2794,7 @@ const menu = new BigMenu($('big-menu'), { title: menuTitle, rows: menuRows, game
 let menuPaused = false;
 
 function openMenu(view) {
+  touchPad.release();
   $('toast').hidden = true;
   noteRecent(true);
   if (session && !paused && !menu.view) { menuPaused = true; setPaused(true); }
@@ -2817,8 +2872,20 @@ function menuRows() {
       box.dispatchEvent(new Event('change'));
     } });
   if (session) rows.push({ label: 'Reset', run: done(() => $('reset').click()) });
-  rows.push({ label: session ? 'Choose another game' : 'Choose a game',
-    run: () => openMenu('games') });
+  // A phone often has no library: Close game leads to Open there.
+  if (!touchView || tvView || lib.folders.some(f => f.games.length))
+    rows.push({ label: session ? 'Choose another game' : 'Choose a game',
+      run: () => openMenu('games') });
+  if (touchView && !tvView) {
+    rows.push({ label: 'All settings', run: done(() => { touchPanel = true; applyPanel(); }) });
+    // An iPhone lets no page fill the screen.
+    if (document.fullscreenEnabled) rows.push({ label: 'Full screen',
+      value: document.fullscreenElement ? 'On' : 'Off',
+      run: done(() => (document.fullscreenElement ? document.exitFullscreen()
+        : document.documentElement.requestFullscreen()).catch(() => {})) });
+    if (session) rows.push({ label: 'Close game', run: done(() => $('close-game').click()) });
+    return rows;
+  }
   rows.push({ label: tvView ? 'Leave TV view' : 'TV view', run: () => {
     const leave = tvView;
     setTvView(!leave);

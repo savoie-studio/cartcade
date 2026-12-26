@@ -19,6 +19,9 @@ const HINTS = {
     keys: 'Enter Play    Esc Back    Page Up and Down Other games    A to Z Go to a letter' },
 };
 
+// Fingers need no hints.
+for (const view of Object.values(HINTS)) view.touch = '';
+
 // An element with a class, text and children.
 function make(tag, className, ...children) {
   const el = document.createElement(tag);
@@ -36,6 +39,9 @@ export class BigMenu {
     this.places = {};                    // the game last looked at in each tab
     this.device = 'keys';                // what was used last, for the hints
     this.next = new Map();               // controller button held -> when it repeats
+    window.addEventListener('pointerdown', ev => {
+      this.#useDevice(ev.pointerType === 'touch' ? 'touch' : 'keys');
+    }, { capture: true });
     root.addEventListener('focusin', ev => this.#mark(ev.target));
     window.addEventListener('keydown', ev => this.#keydown(ev), { capture: true });
   }
@@ -92,7 +98,7 @@ export class BigMenu {
     if (this.device === device) return;
     this.device = device;
     const hint = this.root.querySelector('.menu-hint');
-    if (hint) hint.textContent = HINTS[this.view][device];
+    if (this.view && hint) hint.textContent = HINTS[this.view][device];
   }
 
   #items() { return [...this.root.querySelectorAll('.menu-item')]; }

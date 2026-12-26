@@ -953,7 +953,7 @@ async function backupChecks(send) {
     hotkeys: { pause: { keys: ['KeyP'], pad: [8, 5] } }, panelOpen: false, overclock: 150,
     gbModel: 2, nesRegion: 2,
       snesPort2: 'scope', scopeTurbo: true, tiltMouse: true, rumble: false, light: 200,
-      tvCable: 'composite', panelTab: 'system',
+      tvCable: 'composite', panelTab: 'system', touchButtons: 'off',
       ghosting: true, runAhead: 2, nesEdges: true,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
@@ -1270,6 +1270,103 @@ async function menuChecks(send) {
   return results;
 }
 
+// The touch view on a made-up phone, with real touches from the browser and the
+// built-in test system.
+async function touchChecks(send) {
+  const results = [];
+  const tools = `
+    const down = () => [...document.querySelectorAll('.tp-button.on')].map(e =>
+      e.dataset.button).sort().join() + '|' + (document.querySelector('.tp-dpad').dataset.on ?? '');
+    const middle = q => {
+      const r = document.querySelector(q).getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2, r.width];
+    };`;
+  const page = body => inPage(send, tools + body);
+  const check = async (label, run) => {
+    try { results.push([label, await run() === true]); }
+    catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  const touch = (type, ...points) => send('Input.dispatchTouchEvent', { type,
+    touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const size = (width, height) => send('Emulation.setDeviceMetricsOverride',
+    { width, height, deviceScaleFactor: 2, mobile: true });
+  const tap = async q => {
+    const [x, y] = await page(`return middle('${q}');`);
+    await touch('touchStart', [x, y]);
+    await touch('touchEnd');
+    await new Promise(r => setTimeout(r, 250));
+  };
+  await size(390, 844);
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  try {
+    await check('a touch brings the buttons of the running system', async () => {
+      await page(`$('mute').checked || $('mute').click(); $('test-system').click();
+        await sleep(600); return true;`);
+      await touch('touchStart', [195, 200]);
+      await touch('touchEnd');
+      return page(`await sleep(200);
+        const names = [...document.querySelectorAll('.tp-button')].map(e => e.dataset.button);
+        const box = q => document.querySelector(q).getBoundingClientRect();
+        return names.sort().join() === 'A,B,L,R,SELECT,START,X,Y' && $('panel').hidden &&
+          box('#stage').bottom <= box('.tp-side').top &&
+          [...document.querySelectorAll('.tp-button, .tp-dpad')].every(e => {
+            const r = e.getBoundingClientRect();
+            return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+          }) && getComputedStyle(document.querySelector('header')).display === 'none';`);
+    });
+    await check('two thumbs steer diagonally and press two buttons, and sliding changes them',
+      async () => {
+        const [dx, dy, dw] = await page(`return middle('.tp-dpad');`);
+        const [bx, by] = await page(`return middle('.tp-b');`);
+        const [ax, ay] = await page(`return middle('.tp-a');`);
+        const seen = [], look = async () =>
+          seen.push(await page('await sleep(250); return down();'));
+        const steer = [dx + dw * 0.3, dy + dw * 0.3];
+        await touch('touchStart', steer, [bx, by]); await look();
+        await touch('touchMove', steer, [(ax + bx) / 2, (ay + by) / 2]); await look();
+        await touch('touchMove', [dx, dy - dw * 0.8], [ax, ay]); await look();
+        await touch('touchEnd'); await look();
+        if (seen.join(' ') !== 'B|RIGHT DOWN A,B|RIGHT DOWN A|UP |')
+          throw new Error(seen.join(' '));
+        return true;
+      });
+    await check('sideways the buttons lie over the sides of the picture', async () => {
+      await size(844, 390);
+      return page(`await sleep(400);
+        const s = $('stage').getBoundingClientRect();
+        return s.width === innerWidth && s.height === innerHeight &&
+          [...document.querySelectorAll('.tp-button, .tp-dpad')].every(e => {
+            const r = e.getBoundingClientRect();
+            return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+          });`);
+    });
+    await check('the menu opens by touch, and all settings open from it and close again',
+      async () => {
+        await size(390, 844);
+        await tap('#touch-menu');
+        const open = await page(`const row = [...document.querySelectorAll('.menu-item')].find(e =>
+          e.textContent === 'All settings'); row.id = 'wanted';
+          row.scrollIntoView(); return !$('big-menu').hidden && $('pause').textContent ===
+            'Resume';`);
+        await tap('#wanted');
+        const settings = await page(`return !$('panel').hidden && $('big-menu').hidden;`);
+        await tap('#panel-close');
+        return open && settings && page(`return $('panel').hidden && !$('touch').hidden;`);
+      });
+    await check('a key puts the buttons away, and the choice can keep them', () => page(`
+      key(document.body, 'KeyX'); await sleep(100); key(document.body, 'KeyX', 'keyup');
+      const got = [$('touch').hidden];
+      set('touch-buttons', 'on'); got.push(!$('touch').hidden);
+      set('touch-buttons', 'off'); got.push($('touch').hidden);
+      if (!got.every(Boolean)) throw new Error(got.join());
+      return true;`));
+  } finally {
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await send('Emulation.clearDeviceMetricsOverride');
+  }
+  return results;
+}
+
 // A game opened without a click or key press, as with a dropped file and a
 // controller: the browser allows no sound, so the player has to say so. This
 // browser needs the usual rule about sound, which the main one is started
@@ -1335,7 +1432,7 @@ async function pageChecks(send) {
 // The sections don't need each other, so they run side by side. A section that
 // breaks off counts as one failure; the others still finish.
 const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockChecks, extrasChecks,
-  menuChecks];
+  menuChecks, touchChecks];
 async function checkBuild(target) {
   const dir = target === 'dist' ? join(root, 'dist') : join(root, 'player');
   const page = target === 'dist' ? 'MULTI_EMU.html' : 'index.html';

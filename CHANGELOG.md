@@ -4,6 +4,7 @@
 
 - New layout: one slim bar with pause, fast forward, save and load, and settings in four tabs instead of one long list.
 - TV view: large text and full screen for the couch, worked entirely with a controller. Press both sticks in (or F2) for the menu.
+- Touch buttons for phones and tablets, with each system's own buttons, upright and sideways.
 - A library folder is no longer dropped when the browser couldn't ask for access to it.
 - NES: stray dashes and lines at the edge of status bars and split pictures are gone (Ufouria, Where's Waldo, Hammerin' Harry, Tiny Toon Adventures 2, Captain Skyhawk and many others).
 - NES: the European cartridge with Super Mario Bros., Tetris and Nintendo World Cup now loads (mapper 37).

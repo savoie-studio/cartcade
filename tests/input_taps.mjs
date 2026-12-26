@@ -53,5 +53,24 @@ pad.axes[0] = 0;
 poll();
 pad.buttons[1].pressed = true;
 ok('its next press does', poll() !== 0);
+navigator.getGamepads = () => [];
+poll();
+// The buttons on the screen (js/touch.js) count as player 1's.
+input.setTouch(new Set(['B', 'LEFT']), 0, 0);
+input.setTouch(new Set(), 0, 0);
+ok('a tap on the screen counts for one frame', poll() === (1 << 5 | 1 << 2) && poll() === 0);
+input.setTouch(new Set(), -1, 0);
+input.poll('n64', 4);
+const steered = input.stick('n64', 0);
+ok('the stick on the screen steers', steered.x < -60 && steered.y === 0);
+input.setTouch(new Set(), 0, 0);
+const { buttonsAt, padDirections } = await import('../player/js/touch.js');
+const boxes = [['A', 100], ['B', 160]].map(([name, x]) =>
+  ({ name, x, y: 50, w: 50, h: 50, round: true }));
+ok('a finger presses the nearest button, both between two, none far off',
+  [100, 130, 165, 300].map(x => buttonsAt(x, 50, boxes).sort().join('')).join() === 'A,AB,B,');
+ok('the D-pad has eight ways and a still middle',
+  [[0, 0], [1, 0], [0.6, 0.6], [0, -1], [-0.5, 0.1]].map(([x, y]) =>
+    padDirections(x, y).join('+')).join() === ',RIGHT,RIGHT+DOWN,UP,LEFT');
 console.log(failures ? 'FAIL' : 'PASS');
 process.exit(failures ? 1 : 0);

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MULTI_EMU</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="js/app.js"></script>
@@ -82,8 +82,18 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
     </div>
   </section>
 
+  <!-- The buttons on the screen, drawn by js/touch.js. -->
+  <div id="touch" hidden>
+    <div id="touch-bar">
+      <button id="touch-menu">Menu</button>
+      <button id="touch-fast" aria-pressed="false">Fast</button>
+    </div>
+    <div id="touch-pad" role="group" aria-label="Game buttons"></div>
+  </div>
+
   <!-- The settings panel: messages first, then a part for each subject. -->
   <aside id="panel">
+    <button id="panel-close">Close settings</button>
     <p id="status" role="status"></p>
     <div id="save-warning" role="alert" hidden>
       <p>A game's save could not be stored in this browser. Export it so you don't lose it.</p>
@@ -373,6 +383,14 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
 
     <details data-tab="controls" open>
       <summary>Controls</summary>
+      <div class="row">
+        <label for="touch-buttons">Touch buttons</label>
+        <select id="touch-buttons">
+          <option value="auto">When the screen is touched</option>
+          <option value="on">Always</option>
+          <option value="off">Never</option>
+        </select>
+      </div>
       <div class="row">
         <label for="map-system">System</label>
         <select id="map-system"></select>

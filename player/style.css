@@ -22,6 +22,7 @@
 body {
   margin: 0;
   height: 100vh;
+  height: 100dvh;                    /* without a phone browser's own bars */
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -438,7 +439,10 @@ button.danger { border-color: #7a3434; color: var(--error); }
 }
 #big-menu .menu-games button { background: var(--panel); }
 #big-menu button:focus { outline: none; }
-#big-menu button.here, #big-menu .menu-games button.here { border-color: var(--accent); background: #23416b; }
+#big-menu button.here, #big-menu .menu-games button.here {
+  border-color: var(--accent);
+  background: #23416b;
+}
 #big-menu .menu-value { color: var(--muted); }
 .menu-hint { margin: 0; padding: 0.7em 0; color: var(--muted); font-size: 0.8em; }
 .menu-hint { white-space: pre-wrap; }
@@ -514,3 +518,131 @@ button.danger { border-color: #7a3434; color: var(--error); }
   image-rendering: pixelated;
 }
 .menu-note { grid-column: 1 / -1; color: var(--muted); }
+
+/* ---- touch ---- */
+#panel-close { display: none; }
+.touch button { touch-action: manipulation; }         /* no zoom on a double tap */
+.touch.playing { overflow: hidden; overscroll-behavior: none; }
+.touch.playing header { display: none; }
+.touch header button:disabled { display: none; }
+.touch .button { display: inline-flex; align-items: center; }
+.touch #panel {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  width: auto;
+  border: 0;
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+}
+.touch #panel-close { display: block; width: 100%; margin: 0 0 10px; }
+.touch button, .touch .button, .touch select { min-height: 38px; }
+.touch summary { padding: 8px 0; }
+
+/* em is the size of everything here: a thumb's width is about 3.5 of them. */
+#touch {
+  font-size: clamp(12px, 4.2vmin, 21px);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#touch-bar { display: flex; justify-content: space-between; gap: 8px; padding: 6px 14px; }
+#touch-bar button { font-size: 14px; }
+#touch-fast[aria-pressed="true"] { border-color: var(--accent); background: #23416b; }
+#touch-pad { display: flex; justify-content: space-between; touch-action: none; }
+.tp-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 0.6em;
+  width: 11em;
+}
+.tp-top { display: flex; gap: 0.5em; width: 100%; justify-content: center; }
+.tp-button, .tp-dpad, .tp-stick { border: 1px solid #5a6373; background: rgba(52, 59, 71, 0.8); }
+.tp-button { display: flex; align-items: center; justify-content: center; color: var(--text); }
+.tp-button.on { background: var(--accent); color: #0b1220; }
+.tp-round { width: 3.7em; height: 3.7em; border-radius: 50%; }
+.tp-wide { flex: 1; max-width: 8em; height: 2.4em; border-radius: 0.6em; }
+.tp-small { width: 5em; height: 2em; border-radius: 0.6em; }
+.tp-small { font-size: 0.85em; }
+
+.tp-dpad { position: relative; width: 9em; height: 9em; border-radius: 50%; }
+.tp-bar {
+  position: absolute;
+  inset: 8% 34%;
+  border-radius: 0.4em;
+  background: #4a5364;
+}
+.tp-across { inset: 34% 8%; }
+.tp-dpad[data-on*="UP"] .tp-bar:first-child,
+.tp-dpad[data-on*="DOWN"] .tp-bar:first-child,
+.tp-dpad[data-on*="LEFT"] .tp-across,
+.tp-dpad[data-on*="RIGHT"] .tp-across { background: var(--accent); }
+
+.tp-stick { position: relative; width: 8em; height: 8em; border-radius: 50%; }
+.tp-knob {
+  position: absolute;
+  inset: 25%;
+  border-radius: 50%;
+  background: #6b7688;
+}
+
+/* Two buttons lie as on a Game Boy, four in a diamond. */
+.tp-face { position: relative; width: 9.4em; height: 6.6em; }
+.tp-face .tp-button { position: absolute; }
+.tp-face .tp-a { right: 0.3em; top: 0.4em; }
+.tp-face .tp-b { left: 1em; bottom: 0.4em; }
+.tp-four { width: 10em; height: 10em; }
+.tp-four .tp-a { right: 0; top: 3.15em; }
+.tp-four .tp-b { left: 3.15em; top: auto; bottom: 0; }
+.tp-four .tp-x { left: 3.15em; top: 0; }
+.tp-four .tp-y { left: 0; top: 3.15em; }
+.tp-c { position: relative; width: 6.6em; height: 6.6em; }
+.tp-c .tp-button { position: absolute; width: 2.5em; height: 2.5em; color: #ffd76a; }
+.tp-cup { left: 2.05em; top: 0; }
+.tp-cdown { left: 2.05em; bottom: 0; }
+.tp-cleft { left: 0; top: 2.05em; }
+.tp-cright { right: 0; top: 2.05em; }
+.tp-n64 .tp-dpad { width: 5.4em; height: 5.4em; }
+.tp-n64 .tp-face { height: 5.6em; }
+
+/* Upright: the picture above, the buttons below. */
+@media (orientation: portrait) {
+  .touch.playing main { flex-direction: column; }
+  .touch.playing #stage {
+    flex: none;
+    height: min(88vw, 48dvh);
+    min-height: 0;
+    margin-top: env(safe-area-inset-top);
+  }
+  .playing #touch { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #touch-pad {
+    flex: 1;
+    min-height: 0;
+    padding: 0 max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom)
+      max(4px, env(safe-area-inset-left));
+  }
+}
+/* Sideways: the picture fills the screen, with the buttons over its sides. */
+@media (orientation: landscape) {
+  .touch.playing main { position: relative; flex-direction: row; }
+  .playing #touch { position: absolute; inset: 0; pointer-events: none; }
+  .playing #touch-bar {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    z-index: 1;
+    transform: translateX(-50%);
+    opacity: 0.6;
+  }
+  .playing #touch-bar button { pointer-events: auto; }
+  .playing #touch-pad {
+    height: 100%;
+    padding: 6px max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+  }
+  .playing .tp-side { pointer-events: auto; opacity: 0.8; }
+}
+.tv #touch { display: none; }

@@ -57,7 +57,7 @@ policies, either expressed or implied, of X-Scale.
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MULTI_EMU</title>
 <style>
 /*
@@ -84,6 +84,7 @@ policies, either expressed or implied, of X-Scale.
 body {
   margin: 0;
   height: 100vh;
+  height: 100dvh;                    /* without a phone browser's own bars */
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -500,7 +501,10 @@ button.danger { border-color: #7a3434; color: var(--error); }
 }
 #big-menu .menu-games button { background: var(--panel); }
 #big-menu button:focus { outline: none; }
-#big-menu button.here, #big-menu .menu-games button.here { border-color: var(--accent); background: #23416b; }
+#big-menu button.here, #big-menu .menu-games button.here {
+  border-color: var(--accent);
+  background: #23416b;
+}
 #big-menu .menu-value { color: var(--muted); }
 .menu-hint { margin: 0; padding: 0.7em 0; color: var(--muted); font-size: 0.8em; }
 .menu-hint { white-space: pre-wrap; }
@@ -576,6 +580,134 @@ button.danger { border-color: #7a3434; color: var(--error); }
   image-rendering: pixelated;
 }
 .menu-note { grid-column: 1 / -1; color: var(--muted); }
+
+/* ---- touch ---- */
+#panel-close { display: none; }
+.touch button { touch-action: manipulation; }         /* no zoom on a double tap */
+.touch.playing { overflow: hidden; overscroll-behavior: none; }
+.touch.playing header { display: none; }
+.touch header button:disabled { display: none; }
+.touch .button { display: inline-flex; align-items: center; }
+.touch #panel {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  width: auto;
+  border: 0;
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+}
+.touch #panel-close { display: block; width: 100%; margin: 0 0 10px; }
+.touch button, .touch .button, .touch select { min-height: 38px; }
+.touch summary { padding: 8px 0; }
+
+/* em is the size of everything here: a thumb's width is about 3.5 of them. */
+#touch {
+  font-size: clamp(12px, 4.2vmin, 21px);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#touch-bar { display: flex; justify-content: space-between; gap: 8px; padding: 6px 14px; }
+#touch-bar button { font-size: 14px; }
+#touch-fast[aria-pressed="true"] { border-color: var(--accent); background: #23416b; }
+#touch-pad { display: flex; justify-content: space-between; touch-action: none; }
+.tp-side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 0.6em;
+  width: 11em;
+}
+.tp-top { display: flex; gap: 0.5em; width: 100%; justify-content: center; }
+.tp-button, .tp-dpad, .tp-stick { border: 1px solid #5a6373; background: rgba(52, 59, 71, 0.8); }
+.tp-button { display: flex; align-items: center; justify-content: center; color: var(--text); }
+.tp-button.on { background: var(--accent); color: #0b1220; }
+.tp-round { width: 3.7em; height: 3.7em; border-radius: 50%; }
+.tp-wide { flex: 1; max-width: 8em; height: 2.4em; border-radius: 0.6em; }
+.tp-small { width: 5em; height: 2em; border-radius: 0.6em; }
+.tp-small { font-size: 0.85em; }
+
+.tp-dpad { position: relative; width: 9em; height: 9em; border-radius: 50%; }
+.tp-bar {
+  position: absolute;
+  inset: 8% 34%;
+  border-radius: 0.4em;
+  background: #4a5364;
+}
+.tp-across { inset: 34% 8%; }
+.tp-dpad[data-on*="UP"] .tp-bar:first-child,
+.tp-dpad[data-on*="DOWN"] .tp-bar:first-child,
+.tp-dpad[data-on*="LEFT"] .tp-across,
+.tp-dpad[data-on*="RIGHT"] .tp-across { background: var(--accent); }
+
+.tp-stick { position: relative; width: 8em; height: 8em; border-radius: 50%; }
+.tp-knob {
+  position: absolute;
+  inset: 25%;
+  border-radius: 50%;
+  background: #6b7688;
+}
+
+/* Two buttons lie as on a Game Boy, four in a diamond. */
+.tp-face { position: relative; width: 9.4em; height: 6.6em; }
+.tp-face .tp-button { position: absolute; }
+.tp-face .tp-a { right: 0.3em; top: 0.4em; }
+.tp-face .tp-b { left: 1em; bottom: 0.4em; }
+.tp-four { width: 10em; height: 10em; }
+.tp-four .tp-a { right: 0; top: 3.15em; }
+.tp-four .tp-b { left: 3.15em; top: auto; bottom: 0; }
+.tp-four .tp-x { left: 3.15em; top: 0; }
+.tp-four .tp-y { left: 0; top: 3.15em; }
+.tp-c { position: relative; width: 6.6em; height: 6.6em; }
+.tp-c .tp-button { position: absolute; width: 2.5em; height: 2.5em; color: #ffd76a; }
+.tp-cup { left: 2.05em; top: 0; }
+.tp-cdown { left: 2.05em; bottom: 0; }
+.tp-cleft { left: 0; top: 2.05em; }
+.tp-cright { right: 0; top: 2.05em; }
+.tp-n64 .tp-dpad { width: 5.4em; height: 5.4em; }
+.tp-n64 .tp-face { height: 5.6em; }
+
+/* Upright: the picture above, the buttons below. */
+@media (orientation: portrait) {
+  .touch.playing main { flex-direction: column; }
+  .touch.playing #stage {
+    flex: none;
+    height: min(88vw, 48dvh);
+    min-height: 0;
+    margin-top: env(safe-area-inset-top);
+  }
+  .playing #touch { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #touch-pad {
+    flex: 1;
+    min-height: 0;
+    padding: 0 max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom)
+      max(4px, env(safe-area-inset-left));
+  }
+}
+/* Sideways: the picture fills the screen, with the buttons over its sides. */
+@media (orientation: landscape) {
+  .touch.playing main { position: relative; flex-direction: row; }
+  .playing #touch { position: absolute; inset: 0; pointer-events: none; }
+  .playing #touch-bar {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    z-index: 1;
+    transform: translateX(-50%);
+    opacity: 0.6;
+  }
+  .playing #touch-bar button { pointer-events: auto; }
+  .playing #touch-pad {
+    height: 100%;
+    padding: 6px max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+  }
+  .playing .tp-side { pointer-events: auto; opacity: 0.8; }
+}
+.tv #touch { display: none; }
 
 </style>
 <script type="module">
@@ -1722,6 +1854,10 @@ class Input {
     // After a menu, the controllers do nothing until all their buttons are up,
     // so the press that chose something there isn't a press in the game.
     this.waitForRelease = false;
+    // What is pressed on the screen (touch.js), by name, what was tapped there
+    // since the last frame, and the stick there, up and right positive.
+    this.touch = { held: new Set(), tapped: new Set(), x: 0, y: 0 };
+    this.onDevice = null;                // called when a key or a controller plays
     window.addEventListener('keydown', ev => this.#keydown(ev));
     window.addEventListener('keyup', ev => this.#keyup(ev));
     window.addEventListener('blur', () => {
@@ -1898,7 +2034,10 @@ class Input {
     };
     const pad = this.waitForRelease ? null : this.pads()[port];
     const own = pad ? read(padKey(pad), pad) : { x: 0, y: 0 };
-    return port || own.x || own.y ? own : read(KEYBOARD, null);
+    if (port || own.x || own.y) return own;
+    const { x, y } = this.touch;
+    if (x || y) return stickValue(Math.max(0, y), Math.max(0, -y), Math.max(0, -x), Math.max(0, x));
+    return read(KEYBOARD, null);
   }
 
   // A device's pressed buttons as bits, in the order of BUTTONS.
@@ -1962,6 +2101,12 @@ class Input {
     return out;
   }
 
+  // Takes what is pressed on the screen's buttons.
+  setTouch(names, x, y) {
+    for (const n of names) if (!this.touch.held.has(n)) this.touch.tapped.add(n);
+    Object.assign(this.touch, { held: names, x, y });
+  }
+
   // Masks for each port. The keyboard and the first controller drive port
   // 1; the second controller drives port 2, and so on.
   // A key tapped between two frames counts as held for
@@ -1979,6 +2124,12 @@ class Input {
         out[i] |= this.#mask(this.mappingFor(padKey(pad), systemId), pad,
           this.#shortcutButtons(pad));
     });
+    if (out[0]) this.onDevice?.();
+    // A tap shorter than a frame counts for one, as with keys.
+    BUTTONS.forEach((name, bit) => {
+      if (this.touch.held.has(name) || this.touch.tapped.has(name)) out[0] |= 1 << bit;
+    });
+    this.touch.tapped.clear();
     return out.map((mask, port) => this.#holdRestart(port, mask));
   }
 
@@ -2088,6 +2239,157 @@ class Input {
 return { BUTTONS, STICK_BITS, buttonLabel, KEYBOARD, padKey, describePadButton, defaultMapping, stickValue, describeBinding, Input };
 })();
 
+// ---- js/touch.js
+const __mod_touch = (() => {
+// touch.js — the buttons on the screen, for a phone or a tablet. They are the
+// running system's own: a Game Boy game gets A and B, a Super Nintendo game
+// all of its buttons, a Nintendo 64 game the stick and the C buttons too.
+//
+// A thumb doesn't have to hit a button exactly. Each finger presses the button
+// nearest to it, and both when it lies between two, so one thumb can hold B to
+// run and roll onto A to jump. A finger that began on the D-pad or the stick
+// goes on steering wherever it slides.
+
+const REACH = 1.4;            // how far around a button counts, in its own size
+const BOTH = 1.35;            // the second nearest counts too up to this much farther away
+const PAD_MIDDLE = 0.16;      // the middle of the D-pad that presses nothing
+const DIAGONAL = 0.42;        // how far off an axis is a diagonal
+
+const LABEL = { START: 'Start', SELECT: 'Select',
+  CUP: '▲', CDOWN: '▼', CLEFT: '◀', CRIGHT: '▶' };
+const SPOKEN = { CUP: 'C up', CDOWN: 'C down', CLEFT: 'C left', CRIGHT: 'C right' };
+
+// The directions of the D-pad under a point, from its middle, in half-widths.
+function padDirections(x, y) {
+  const far = Math.hypot(x, y), out = [];
+  if (far < PAD_MIDDLE) return out;
+  if (Math.abs(x) > DIAGONAL * Math.abs(y)) out.push(x < 0 ? 'LEFT' : 'RIGHT');
+  if (Math.abs(y) > DIAGONAL * Math.abs(x)) out.push(y < 0 ? 'UP' : 'DOWN');
+  return out;
+}
+
+// The buttons a finger at x, y presses. boxes: [{ name, x, y (the middle), w,
+// h, round }].
+function buttonsAt(x, y, boxes) {
+  const near = boxes.map(b => {
+    const dx = Math.abs(x - b.x) / (b.w / 2), dy = Math.abs(y - b.y) / (b.h / 2);
+    return { b, d: b.round ? Math.hypot(dx, dy) : Math.max(dx, dy) };
+  }).filter(n => n.d <= REACH).sort((a, b) => a.d - b.d);
+  if (!near.length) return [];
+  const [first, second] = near;
+  const both = second && first.b.round && second.b.round && first.d > 0.6 &&
+    second.d <= first.d * BOTH;
+  return both ? [first.b.name, second.b.name] : [first.b.name];
+}
+
+class TouchPad {
+  // input: gets what is pressed (Input.setTouch).
+  constructor(root, input) {
+    this.root = root;
+    this.input = input;
+    this.fingers = new Map();            // pointer id -> { kind, names, x, y }
+    this.made = '';
+    root.addEventListener('pointerdown', ev => this.#down(ev));
+    root.addEventListener('pointermove', ev => this.#move(ev));
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      root.addEventListener(type, ev => this.#up(ev));
+    root.addEventListener('contextmenu', ev => ev.preventDefault());
+  }
+
+  // Makes the buttons a system has. names: those of input.js.
+  build(systemId, names) {
+    const key = systemId + names.join();
+    if (key === this.made) return;
+    this.made = key;
+    this.release();
+    const has = n => names.includes(n), n64 = systemId === 'n64';
+    const button = (name, className) => {
+      const el = document.createElement('div');
+      el.className = `tp-button ${className} tp-${name.toLowerCase()}`;
+      el.dataset.button = name;
+      el.textContent = n64 && name === 'X' ? 'Z' : LABEL[name] ?? name;
+      if (SPOKEN[name]) el.setAttribute('aria-label', SPOKEN[name]);
+      return el;
+    };
+    const group = (className, ...children) => {
+      const el = document.createElement('div');
+      el.className = className;
+      el.append(...children.filter(Boolean));
+      return el;
+    };
+    const some = (list, className) => list.filter(has).map(n => button(n, className));
+    this.dpad = group('tp-dpad', group('tp-bar'), group('tp-bar tp-across'));
+    this.knob = group('tp-knob');
+    this.stick = has('STICKUP') ? group('tp-stick', this.knob) : null;
+    const face = some(['A', 'B', ...(n64 ? [] : ['X', 'Y'])], 'tp-round');
+    const left = group('tp-side tp-left', group('tp-top', ...some(['L', ...(n64 ? ['X'] : [])],
+      'tp-wide')), this.stick, this.dpad, ...some(['SELECT'], 'tp-small'));
+    const right = group('tp-side tp-right', group('tp-top', ...some(['R'], 'tp-wide')),
+      n64 && group('tp-c', ...some(['CUP', 'CDOWN', 'CLEFT', 'CRIGHT'], 'tp-round tp-little')),
+      group(face.length > 2 ? 'tp-face tp-four' : 'tp-face', ...face),
+      ...some(['START'], 'tp-small'));
+    this.root.classList.toggle('tp-n64', n64);
+    this.root.replaceChildren(left, right);
+  }
+
+  // Lets everything go: when a menu opens or the buttons are hidden.
+  release() {
+    this.fingers.clear();
+    this.#send();
+  }
+
+  #down(ev) {
+    ev.preventDefault();
+    this.root.setPointerCapture?.(ev.pointerId);
+    const inside = el => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect(), slack = r.width * 0.12;
+      return ev.clientX > r.left - slack && ev.clientX < r.right + slack &&
+        ev.clientY > r.top - slack && ev.clientY < r.bottom + slack;
+    };
+    const kind = inside(this.stick) ? 'stick' : inside(this.dpad) ? 'dpad' : 'buttons';
+    this.fingers.set(ev.pointerId, { kind, names: [], x: 0, y: 0 });
+    this.#move(ev);
+  }
+
+  #move(ev) {
+    const f = this.fingers.get(ev.pointerId);
+    if (!f) return;
+    if (f.kind === 'buttons') {
+      const boxes = [...this.root.querySelectorAll('.tp-button')].map(el => {
+        const r = el.getBoundingClientRect();
+        return { name: el.dataset.button, x: r.left + r.width / 2, y: r.top + r.height / 2,
+          w: r.width, h: r.height, round: el.classList.contains('tp-round') };
+      });
+      f.names = buttonsAt(ev.clientX, ev.clientY, boxes);
+    } else {
+      const r = (f.kind === 'stick' ? this.stick : this.dpad).getBoundingClientRect();
+      const x = (ev.clientX - r.left) / r.width * 2 - 1,
+        y = (ev.clientY - r.top) / r.height * 2 - 1;
+      if (f.kind === 'dpad') f.names = padDirections(x, y);
+      else { const far = Math.max(1, Math.hypot(x, y)); f.x = x / far; f.y = y / far; }
+    }
+    this.#send();
+  }
+
+  #up(ev) { if (this.fingers.delete(ev.pointerId)) this.#send(); }
+
+  // Tells the game what all fingers press together, and shows it.
+  #send() {
+    const all = [...this.fingers.values()], names = new Set(all.flatMap(f => f.names));
+    const stick = all.find(f => f.kind === 'stick') ?? { x: 0, y: 0 };
+    this.input.setTouch(names, stick.x, -stick.y);
+    for (const el of this.root.querySelectorAll('.tp-button'))
+      el.classList.toggle('on', names.has(el.dataset.button));
+    if (this.dpad) this.dpad.dataset.on = [...names].filter(n => /^(UP|DOWN|LEFT|RIGHT)$/.test(n))
+      .join(' ');
+    if (this.knob) this.knob.style.transform = `translate(${stick.x * 50}%, ${stick.y * 50}%)`;
+  }
+}
+
+return { padDirections, buttonsAt, TouchPad };
+})();
+
 // ---- js/menu.js
 const __mod_menu = (() => {
 // menu.js — the big menu: large text over the whole window, for a controller
@@ -2111,6 +2413,9 @@ const HINTS = {
     keys: 'Enter Play    Esc Back    Page Up and Down Other games    A to Z Go to a letter' },
 };
 
+// Fingers need no hints.
+for (const view of Object.values(HINTS)) view.touch = '';
+
 // An element with a class, text and children.
 function make(tag, className, ...children) {
   const el = document.createElement(tag);
@@ -2128,6 +2433,9 @@ class BigMenu {
     this.places = {};                    // the game last looked at in each tab
     this.device = 'keys';                // what was used last, for the hints
     this.next = new Map();               // controller button held -> when it repeats
+    window.addEventListener('pointerdown', ev => {
+      this.#useDevice(ev.pointerType === 'touch' ? 'touch' : 'keys');
+    }, { capture: true });
     root.addEventListener('focusin', ev => this.#mark(ev.target));
     window.addEventListener('keydown', ev => this.#keydown(ev), { capture: true });
   }
@@ -2184,7 +2492,7 @@ class BigMenu {
     if (this.device === device) return;
     this.device = device;
     const hint = this.root.querySelector('.menu-hint');
-    if (hint) hint.textContent = HINTS[this.view][device];
+    if (this.view && hint) hint.textContent = HINTS[this.view][device];
   }
 
   #items() { return [...this.root.querySelectorAll('.menu-item')]; }
@@ -4432,6 +4740,7 @@ const { saves, states, biosFiles, library, cheats, loadSettings, saveSettings, d
 const { writeBackup, readBackup } = __mod_backup;
 const { Input, BUTTONS, buttonLabel, STICK_BITS, KEYBOARD, padKey, describeBinding,
   describePadButton } = __mod_input;
+const { TouchPad } = __mod_touch;
 const { BigMenu } = __mod_menu;
 const { Video, FILTERS, CABLES, PRESETS, thumbnail } = __mod_video;
 const { Audio, AUDIO_FILTERS } = __mod_audio;
@@ -4456,7 +4765,7 @@ const DEFAULTS = {
   slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
   gbModel: 0, nesRegion: 0, snesPort2: 'pad', scopeTurbo: false,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
-  nesEdges: false, panelTab: 'game',
+  nesEdges: false, panelTab: 'game', touchButtons: 'auto',
 };
 const FAST_SPEED = 3;   // fast forward runs at three times normal speed
 
@@ -4484,6 +4793,8 @@ let vsyncs = 0;
 let loading = false;           // a game or a backup is being opened
 let fast = false;
 let tvView = false;            // see the big menu
+let touchView = false;         // see touch
+let touchPanel = false;        // the settings are open over the touch view
 // Speed over the last second, for the badge: frames run / frames due.
 const meter = { frames: 0, time: 0, pct: 100 };
 
@@ -5928,6 +6239,8 @@ function updateUi() {
   $('fast').disabled = !on;
   $('fast').setAttribute('aria-pressed', String(on && fast));
   $('fast').classList.toggle('active', on && fast);
+  $('touch-fast').setAttribute('aria-pressed', String(on && fast));
+  applyTouch();
   $('paused-badge').hidden = !(on && paused);
   $('placeholder').hidden = on;
   $('game-title').textContent = on ? `${session.core.info.system_name} — ${session.name}` : '';
@@ -6143,17 +6456,23 @@ $('close-game').onclick = async () => {
 
 // The settings panel opens and closes; closed, the game has the window.
 function applyPanel() {
-  $('panel').hidden = tvView || !settings.panelOpen;
-  $('panel-toggle').setAttribute('aria-expanded', String(settings.panelOpen));
-  if (settings.panelOpen) $('toast').hidden = true;
+  const open = !tvView && (touchView ? touchPanel : settings.panelOpen);
+  $('panel').hidden = !open;
+  $('panel-toggle').setAttribute('aria-expanded', String(open));
+  if (open) $('toast').hidden = true;
   requestAnimationFrame(() => video.redraw());
 }
 $('panel-toggle').onclick = () => {
-  settings.panelOpen = !settings.panelOpen;
-  persist();
+  if (touchView) touchPanel = !touchPanel;
+  else {
+    settings.panelOpen = !settings.panelOpen;
+    persist();
+  }
   applyPanel();
 };
 applyPanel();
+// Only shown in the touch view, where the settings cover the game.
+$('panel-close').onclick = () => { touchPanel = false; applyPanel(); };
 
 // The panel's tabs: one shows the parts of the panel that name it.
 function showTab(name) {
@@ -6475,6 +6794,48 @@ async function captureShortcut(action, row, kind) {
 }
 $('hotkeys-reset').onclick = () => { settings.hotkeys = {}; persist(); applyHotkeys(); };
 applyHotkeys();
+
+// ------------------------------------------------------------ touch
+// On a phone or tablet: buttons on the screen while a game runs, with the bar
+// and the panel out of the way. Left to itself this starts with a touch and
+// ends when a key or a controller is used.
+const touchPad = new TouchPad($('touch-pad'), input);
+let touched = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+
+// Shows what the touch view needs now, after a game or the choice changed.
+function applyTouch() {
+  const choice = settings.touchButtons, on = choice === 'on' || (choice !== 'off' && touched);
+  const buttons = on && !!session;
+  if (buttons) {
+    const { system_id: id, buttons: mask } = session.core.info;
+    touchPad.build(id, BUTTONS.filter((_, bit) => mask >> bit & 1));
+  } else touchPad.release();
+  $('touch').hidden = !buttons;
+  document.body.classList.toggle('touch', on);
+  document.body.classList.toggle('playing', buttons);
+  if (on === touchView) return;
+  touchView = on;
+  touchPanel = false;
+  applyPanel();
+}
+window.addEventListener('pointerdown', ev => {
+  if (ev.pointerType !== 'touch' || touched) return;
+  touched = true;
+  applyTouch();
+}, { capture: true });
+input.onDevice = () => {
+  if (!touched) return;
+  touched = false;
+  applyTouch();
+};
+$('touch-menu').onclick = () => openMenu('menu');
+$('touch-fast').onclick = () => setFast(!fast);
+$('touch-buttons').value = settings.touchButtons;
+$('touch-buttons').onchange = ev => {
+  settings.touchButtons = ev.target.value;
+  persist();
+  applyTouch();
+};
 
 // ------------------------------------------------- starting the sound
 // Sound may only start after a user gesture.
@@ -6857,7 +7218,8 @@ window.addEventListener('dragover', ev => {
 });
 window.addEventListener('drop', ev => { if (dragsFiles(ev)) ev.preventDefault(); });
 
-window.addEventListener('resize', () => video.redraw());
+// Any change of the picture's room, such as a phone being turned.
+new ResizeObserver(() => video.redraw()).observe(screenEl);
 
 // ------------------------------------------------------------ library
 // Folders the user adds (see library.js). lib.files: folder id -> Map of
@@ -7161,6 +7523,7 @@ const menu = new BigMenu($('big-menu'), { title: menuTitle, rows: menuRows, game
 let menuPaused = false;
 
 function openMenu(view) {
+  touchPad.release();
   $('toast').hidden = true;
   noteRecent(true);
   if (session && !paused && !menu.view) { menuPaused = true; setPaused(true); }
@@ -7238,8 +7601,20 @@ function menuRows() {
       box.dispatchEvent(new Event('change'));
     } });
   if (session) rows.push({ label: 'Reset', run: done(() => $('reset').click()) });
-  rows.push({ label: session ? 'Choose another game' : 'Choose a game',
-    run: () => openMenu('games') });
+  // A phone often has no library: Close game leads to Open there.
+  if (!touchView || tvView || lib.folders.some(f => f.games.length))
+    rows.push({ label: session ? 'Choose another game' : 'Choose a game',
+      run: () => openMenu('games') });
+  if (touchView && !tvView) {
+    rows.push({ label: 'All settings', run: done(() => { touchPanel = true; applyPanel(); }) });
+    // An iPhone lets no page fill the screen.
+    if (document.fullscreenEnabled) rows.push({ label: 'Full screen',
+      value: document.fullscreenElement ? 'On' : 'Off',
+      run: done(() => (document.fullscreenElement ? document.exitFullscreen()
+        : document.documentElement.requestFullscreen()).catch(() => {})) });
+    if (session) rows.push({ label: 'Close game', run: done(() => $('close-game').click()) });
+    return rows;
+  }
   rows.push({ label: tvView ? 'Leave TV view' : 'TV view', run: () => {
     const leave = tvView;
     setTvView(!leave);
@@ -7365,8 +7740,18 @@ return {  };
     </div>
   </section>
 
+  <!-- The buttons on the screen, drawn by js/touch.js. -->
+  <div id="touch" hidden>
+    <div id="touch-bar">
+      <button id="touch-menu">Menu</button>
+      <button id="touch-fast" aria-pressed="false">Fast</button>
+    </div>
+    <div id="touch-pad" role="group" aria-label="Game buttons"></div>
+  </div>
+
   <!-- The settings panel: messages first, then a part for each subject. -->
   <aside id="panel">
+    <button id="panel-close">Close settings</button>
     <p id="status" role="status"></p>
     <div id="save-warning" role="alert" hidden>
       <p>A game's save could not be stored in this browser. Export it so you don't lose it.</p>
@@ -7656,6 +8041,14 @@ return {  };
 
     <details data-tab="controls" open>
       <summary>Controls</summary>
+      <div class="row">
+        <label for="touch-buttons">Touch buttons</label>
+        <select id="touch-buttons">
+          <option value="auto">When the screen is touched</option>
+          <option value="on">Always</option>
+          <option value="off">Never</option>
+        </select>
+      </div>
       <div class="row">
         <label for="map-system">System</label>
         <select id="map-system"></select>

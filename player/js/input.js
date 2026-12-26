@@ -140,6 +140,10 @@ export class Input {
     // After a menu, the controllers do nothing until all their buttons are up,
     // so the press that chose something there isn't a press in the game.
     this.waitForRelease = false;
+    // What is pressed on the screen (touch.js), by name, what was tapped there
+    // since the last frame, and the stick there, up and right positive.
+    this.touch = { held: new Set(), tapped: new Set(), x: 0, y: 0 };
+    this.onDevice = null;                // called when a key or a controller plays
     window.addEventListener('keydown', ev => this.#keydown(ev));
     window.addEventListener('keyup', ev => this.#keyup(ev));
     window.addEventListener('blur', () => {
@@ -316,7 +320,10 @@ export class Input {
     };
     const pad = this.waitForRelease ? null : this.pads()[port];
     const own = pad ? read(padKey(pad), pad) : { x: 0, y: 0 };
-    return port || own.x || own.y ? own : read(KEYBOARD, null);
+    if (port || own.x || own.y) return own;
+    const { x, y } = this.touch;
+    if (x || y) return stickValue(Math.max(0, y), Math.max(0, -y), Math.max(0, -x), Math.max(0, x));
+    return read(KEYBOARD, null);
   }
 
   // A device's pressed buttons as bits, in the order of BUTTONS.
@@ -380,6 +387,12 @@ export class Input {
     return out;
   }
 
+  // Takes what is pressed on the screen's buttons.
+  setTouch(names, x, y) {
+    for (const n of names) if (!this.touch.held.has(n)) this.touch.tapped.add(n);
+    Object.assign(this.touch, { held: names, x, y });
+  }
+
   // Masks for each port. The keyboard and the first controller drive port
   // 1; the second controller drives port 2, and so on.
   // A key tapped between two frames counts as held for
@@ -397,6 +410,12 @@ export class Input {
         out[i] |= this.#mask(this.mappingFor(padKey(pad), systemId), pad,
           this.#shortcutButtons(pad));
     });
+    if (out[0]) this.onDevice?.();
+    // A tap shorter than a frame counts for one, as with keys.
+    BUTTONS.forEach((name, bit) => {
+      if (this.touch.held.has(name) || this.touch.tapped.has(name)) out[0] |= 1 << bit;
+    });
+    this.touch.tapped.clear();
     return out.map((mask, port) => this.#holdRestart(port, mask));
   }
 
