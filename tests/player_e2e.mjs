@@ -98,8 +98,9 @@ async function launch(sound = '--autoplay-policy=no-user-gesture-required') {
 
 // ---- checks in the page ----
 
-// Runs an async function body in the page and returns its result.
-async function inPage(send, body) {
+// Runs an async function body in the page and returns its result. With
+// `userGesture` the browser takes it for the user's own click.
+async function inPage(send, body, userGesture = false) {
   const r = await send('Runtime.evaluate', {
     expression: `(async () => { const $ = id => document.getElementById(id);
       const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -124,7 +125,7 @@ async function inPage(send, body) {
         return plain !== crt;
       };
       ${body} })()`,
-    awaitPromise: true, returnByValue: true,
+    awaitPromise: true, returnByValue: true, userGesture,
   });
   if (r.result?.exceptionDetails)
     throw new Error(r.result.exceptionDetails.exception?.description ||
@@ -835,9 +836,9 @@ async function reopenChecks(send) {
     await new Promise(r => setTimeout(r, 2000));
   };
   const results = [];
-  const check = async (label, body) => {
+  const check = async (label, body, click = false) => {
     try {
-      results.push([label, await inPage(send, body) === true]);
+      results.push([label, await inPage(send, body, click) === true]);
     } catch (err) { results.push([`${label}: ${err.message}`, false]); }
   };
   try {
@@ -882,11 +883,23 @@ async function reopenChecks(send) {
         `=== 1;`);
     rmSync(join(dir, 'Kept games'), { recursive: true });
     await reopen();
+    await check('a folder the browser must ask about stays when it can\'t ask', `
+      const at = document.querySelector('#lib-list button');
+      if (!at) return true;                    // already cleared: nothing to ask about
+      const wasAsked = navigator.userActivation.isActive;
+      at.click(); await sleep(400);
+      return !wasAsked && document.querySelectorAll('.lib-folder').length === 1 &&
+        $('status').textContent.includes('Click or press a key');`);
     await check('a folder that was deleted is cleared too, or when next used', `
+      // The user allows it: no one can answer the browser's own question here.
+      const { prototype } = FileSystemHandle;
+      let state = 'prompt';
+      prototype.queryPermission = async () => state;
+      prototype.requestPermission = async () => state = 'granted';
       const at = document.querySelector('#lib-list button');
       if (at) { at.click(); await sleep(600); }
       return document.querySelectorAll('.lib-folder').length === 0 && $('status')
-        .textContent.includes('Kept games');`);
+        .textContent.includes('Kept games');`, true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
   return results;
 }
@@ -1176,6 +1189,87 @@ async function extrasChecks(send) {
   return results;
 }
 
+// The big menu and the TV view, worked with a pretend controller and a library
+// of three made-up games.
+async function menuChecks(send) {
+  const results = [], rom = Buffer.from(samples().find(s => s.name === 'gb-mbc3-clock').rom)
+    .toString('base64');
+  const tools = `
+    const BUTTON = { A: 1, B: 0, Y: 2, L: 4, R: 5, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14,
+      RIGHT: 15 };
+    const hold = names => {
+      const on = names.map(n => BUTTON[n]);
+      const pad = { id: 'made up', index: 0, mapping: 'standard', connected: true,
+        axes: [0, 0, 0, 0],
+        buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: on.includes(i), value: 0 })) };
+      navigator.getGamepads = () => [pad];
+    };
+    const press = async (...names) => { hold(names); await sleep(70); hold([]); await sleep(70); };
+    const box = $('big-menu'), at = () => document.activeElement.textContent;
+    const choose = async label => {
+      for (let i = 0; i < 20 && !at().startsWith(label); i++) await press('DOWN');
+      return at();
+    };`;
+  const check = async (label, body) => {
+    try { results.push([label, await inPage(send, tools + body) === true]); }
+    catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  await check('the TV view lists the library in tabs, and a controller starts a game', `
+    $('mute').checked || $('mute').click();
+    const dt = new DataTransfer(), bytes = Uint8Array.from(atob('${rom}'), c => c.charCodeAt(0));
+    for (const n of ['Alpha (USA).gb', 'Beta (Europe).gb', 'Zeta (USA).gb']) {
+      const copy = bytes.slice(); copy[0x7FF0] = n.charCodeAt(0);
+      copy.set([0xCE, 0xED, 0x66], 0x104);        // how the library knows a Game Boy game
+      dt.items.add(new File([copy], n));
+    }
+    const files = [...dt.files];
+    files.forEach(f => Object.defineProperty(f, 'webkitRelativePath',
+      { value: 'Games/' + f.name }));
+    Object.defineProperty($('lib-add-input'), 'files', { value: files, configurable: true });
+    $('lib-add-input').dispatchEvent(new Event('change')); await sleep(700);
+    $('tv-view').click(); await sleep(200);
+    const got = [box.className === 'games', getComputedStyle(document.querySelector('header'))
+      .display === 'none', $('panel').hidden, at() === 'Alpha(USA)'];
+    await press('RIGHT'); got.push(at() === 'Beta(Europe)');
+    await press('Y'); await press('RIGHT'); await press('A'); got.push(at() === 'Zeta(USA)');
+    await press('LEFT'); await press('A'); await sleep(900);
+    got.push(box.hidden, $('now-playing').textContent === 'Beta', $('pause').textContent ===
+      'Pause');
+    if (!got.every(Boolean)) throw new Error(got.join() + ' ' + at());
+    return true;`);
+  await check('both sticks pressed open the menu, which pauses, changes the slot and saves', `
+    await press('L3', 'R3');
+    const got = [box.className === 'menu', $('pause').textContent === 'Resume',
+      at() === 'Continue'];
+    await choose('Slot'); await press('RIGHT');
+    got.push(at().startsWith('Slot2'), $('slot').value === '2');
+    await press('UP'); await press('UP'); got.push(at() === 'Save state');
+    await press('A'); await sleep(500);
+    got.push(box.hidden, $('pause').textContent === 'Pause',
+      !$('slot').selectedOptions[0].text.includes('empty'));
+    if (!got.every(Boolean)) throw new Error(got.join() + ' ' + at());
+    return true;`);
+  await check('keys work the menu too, and a game played is under Recent with its picture', `
+    key(window, 'F2'); key(window, 'F2', 'keyup'); await sleep(200);
+    const got = [box.className === 'menu'];
+    key(window, 'F8'); got.push(!box.hidden && !$('toast').textContent.startsWith('Loaded'));
+    key(window, 'F8', 'keyup');
+    key(window, 'ArrowDown'); got.push(at() === 'Save state');
+    await choose('Choose'); await press('A'); await sleep(100);
+    [...box.querySelectorAll('.menu-tabs button')][0].click();
+    got.push(at() === 'Beta(Europe)', box.querySelector('img').src.startsWith('data:image/png'));
+    await press('B'); await press('B');
+    got.push(box.hidden, $('now-playing').textContent === 'Beta',
+      $('pause').textContent === 'Pause');
+    if (!got.every(Boolean)) throw new Error(got.join() + ' ' + at());
+    return true;`);
+  await check('leaving the TV view brings the bar and the panel back', `
+    await press('L3', 'R3'); await choose('Leave'); await press('A'); await sleep(200);
+    return box.hidden && !$('panel').hidden && !document.body.classList.contains('tv') &&
+      $('pause').textContent === 'Pause';`);
+  return results;
+}
+
 // A game opened without a click or key press, as with a dropped file and a
 // controller: the browser allows no sound, so the player has to say so. This
 // browser needs the usual rule about sound, which the main one is started
@@ -1240,7 +1334,8 @@ async function pageChecks(send) {
 
 // The sections don't need each other, so they run side by side. A section that
 // breaks off counts as one failure; the others still finish.
-const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockChecks, extrasChecks];
+const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockChecks, extrasChecks,
+  menuChecks];
 async function checkBuild(target) {
   const dir = target === 'dist' ? join(root, 'dist') : join(root, 'player');
   const page = target === 'dist' ? 'MULTI_EMU.html' : 'index.html';

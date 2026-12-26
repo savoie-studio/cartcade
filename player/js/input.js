@@ -137,6 +137,9 @@ export class Input {
     this.shortcuts = [];                 // see above
     this.restarts = [];                  // for each port, see #holdRestart
     this.padDown = new Set();            // "pad index:shortcut index" combinations held
+    // After a menu, the controllers do nothing until all their buttons are up,
+    // so the press that chose something there isn't a press in the game.
+    this.waitForRelease = false;
     window.addEventListener('keydown', ev => this.#keydown(ev));
     window.addEventListener('keyup', ev => this.#keyup(ev));
     window.addEventListener('blur', () => {
@@ -232,6 +235,11 @@ export class Input {
       return;
     }
     if (!this.active || Input.uiWantsKey(ev.target, ev.code)) return;
+    // A key held since before the game could take it isn't a press for it.
+    if (ev.repeat && !this.keys.has(ev.code)) {
+      if (this.#isMappedKey(ev.code)) ev.preventDefault();
+      return;
+    }
     if (this.#isMappedKey(ev.code)) ev.preventDefault();
     this.keys.add(ev.code);
     this.tapped.add(ev.code);
@@ -306,7 +314,8 @@ export class Input {
       return stickValue(...['STICKUP', 'STICKDOWN', 'STICKLEFT', 'STICKRIGHT']
         .map(name => Math.max(0, ...(m[name] || []).map(b => this.#push(b, pad, held)))));
     };
-    const pad = this.pads()[port], own = pad ? read(padKey(pad), pad) : { x: 0, y: 0 };
+    const pad = this.waitForRelease ? null : this.pads()[port];
+    const own = pad ? read(padKey(pad), pad) : { x: 0, y: 0 };
     return port || own.x || own.y ? own : read(KEYBOARD, null);
   }
 
@@ -359,6 +368,18 @@ export class Input {
     });
   }
 
+  // The buttons held on any controller, named as on a Super Nintendo one: what
+  // a menu goes by. Someone who swapped A and B there has them swapped here.
+  menuButtons() {
+    const out = new Set();
+    for (const pad of this.pads()) {
+      const m = this.mappingFor(padKey(pad), 'snes');
+      for (const name of BUTTONS)
+        if ((m[name] || []).some(b => this.#pressed(b, pad, null))) out.add(name);
+    }
+    return out;
+  }
+
   // Masks for each port. The keyboard and the first controller drive port
   // 1; the second controller drives port 2, and so on.
   // A key tapped between two frames counts as held for
@@ -370,7 +391,8 @@ export class Input {
     if (this.capture) { this.#pollCapture(); this.restarts = []; return out; }
     if (!this.active) { this.restarts = []; return out; }
     out[0] |= this.#mask(this.mappingFor(KEYBOARD, systemId), null);
-    this.pads().forEach((pad, i) => {
+    if (this.waitForRelease) this.waitForRelease = this.menuButtons().size > 0;
+    if (!this.waitForRelease) this.pads().forEach((pad, i) => {
       if (i < ports)
         out[i] |= this.#mask(this.mappingFor(padKey(pad), systemId), pad,
           this.#shortcutButtons(pad));

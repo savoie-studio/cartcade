@@ -415,3 +415,102 @@ button.danger { border-color: #7a3434; color: var(--error); }
 }
 #search-results td:last-child { text-align: right; }
 #search-results button { padding: 3px 10px; font-size: 12px; }
+
+/* ---- the TV view and the big menu ---- */
+.tv header { display: none; }
+.tv #screen:not(.aiming) { cursor: none; }
+#toast { z-index: 30; }
+.tv #toast { font-size: clamp(16px, 2.4vmin, 28px); }
+
+#big-menu {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  font-size: clamp(16px, 2.7vmin, 34px);
+  line-height: 1.3;
+}
+#big-menu button {
+  font-size: 1em;
+  border: 2px solid transparent;
+  border-radius: 0.35em;
+  background: none;
+  white-space: normal;
+}
+#big-menu .menu-games button { background: var(--panel); }
+#big-menu button:focus { outline: none; }
+#big-menu button.here, #big-menu .menu-games button.here { border-color: var(--accent); background: #23416b; }
+#big-menu .menu-value { color: var(--muted); }
+.menu-hint { margin: 0; padding: 0.7em 0; color: var(--muted); font-size: 0.8em; }
+.menu-hint { white-space: pre-wrap; }
+
+/* The menu itself, at the left of the paused game */
+#big-menu.menu { background: rgba(0, 0, 0, 0.55); }
+.menu-side {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 24em);
+  height: 100%;
+  padding: 1em 1.2em 0;
+  background: var(--panel);
+}
+.menu-side h2 { margin: 0 0 0.7em; font-size: 1.1em; font-weight: 600; }
+.menu-list { flex: 1; min-height: 0; overflow-y: auto; }
+.menu-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+  width: 100%;
+  padding: 0.35em 0.6em;
+  text-align: left;
+}
+.menu-list .menu-value { text-align: right; }
+
+/* The list of games */
+#big-menu.games {
+  display: flex;
+  flex-direction: column;
+  padding: 1em 1.4em 0;
+  background: var(--bg);
+}
+.menu-tabs { display: flex; flex-wrap: wrap; gap: 0.3em; margin: 0 0 0.7em; }
+.menu-tabs button { padding: 0.2em 0.6em; color: var(--muted); }
+#big-menu .menu-tabs button[aria-pressed="true"] {
+  color: var(--text);
+  border-radius: 0;
+  border-bottom-color: var(--accent);
+}
+.menu-tabs .menu-back { margin-left: auto; }
+.menu-letters { display: flex; flex-wrap: wrap; gap: 0.2em; margin: 0 0 0.7em; }
+.menu-letters button { min-width: 2em; padding: 0.2em; text-align: center; }
+.menu-games {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15em), 1fr));
+  align-content: start;
+  gap: 0.4em;
+}
+.menu-games button {
+  display: flex;
+  flex-direction: column;
+  padding: 0.5em 0.7em;
+  text-align: left;
+}
+.menu-games .menu-value {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.75em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-games img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  margin: 0 0 0.4em;
+  object-fit: contain;
+  background: #000;
+  image-rendering: pixelated;
+}
+.menu-note { grid-column: 1 / -1; color: var(--muted); }

@@ -42,6 +42,8 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <button id="power" disabled title="Turn the console off and on">Power cycle</button>
       <button id="close-game" disabled title="Store the game's save and close it">Close
         game</button>
+      <button id="tv-view" title="Large text and nothing but the game, for a controller from
+        the couch">TV view</button>
       <button id="test-system" title="Load the built-in test system">Test system</button>
     </div>
   </div>
@@ -459,5 +461,8 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
     <p class="hint">MULTI_EMU 1.0</p>
   </aside>
 </main>
+
+<!-- The big menu and the TV view's list of games (js/menu.js draws them). -->
+<div id="big-menu" role="dialog" aria-label="Menu" hidden></div>
 </body>
 </html>

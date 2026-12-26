@@ -180,6 +180,29 @@ export const everything = {
   },
 };
 
+// ---- games played lately ----
+
+const RECENT_KEY = 'multi-emu-recent', RECENT_MAX = 12;
+
+// The library games played last, the latest first: [{ folder, path, name,
+// thumb (data URL, or '') }]. The folder goes by its name, as it gets a new id
+// when it is added again. The list is only a convenience, so a full or closed
+// storage is no error.
+export const recent = {
+  all: () => {
+    try {
+      const list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+      return Array.isArray(list) ? list.filter(g => g?.path && g.name) : [];
+    } catch { return []; }
+  },
+  put: game => {
+    const others = recent.all().filter(g => g.path !== game.path || g.folder !== game.folder);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify([game, ...others].slice(0, RECENT_MAX)));
+    } catch { /* storage full or blocked */ }
+  },
+};
+
 // ---- settings ----
 
 const SETTINGS_KEY = 'multi-emu-settings';
@@ -196,6 +219,7 @@ export async function eraseAll() {
       'storage open.'));
   }), WORK_MS);
   localStorage.removeItem(SETTINGS_KEY);
+  localStorage.removeItem(RECENT_KEY);
 }
 // Reads the settings.
 // Stored values replace the defaults only where they have the same kind

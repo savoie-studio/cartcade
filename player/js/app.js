@@ -6,10 +6,11 @@ import { SYSTEMS, systemById, GB_MODELS, NES_REGIONS, nesRegion } from './system
 import { CORE_INFO } from './cores.js';
 import { readGameFile, hashBytes } from './rom.js';
 import { saves, states, biosFiles, library, cheats, loadSettings, saveSettings, download, eraseAll,
-  everything } from './storage.js';
+  everything, recent } from './storage.js';
 import { writeBackup, readBackup } from './backup.js';
 import { Input, BUTTONS, buttonLabel, STICK_BITS, KEYBOARD, padKey, describeBinding,
   describePadButton } from './input.js';
+import { BigMenu } from './menu.js';
 import { Video, FILTERS, CABLES, PRESETS, thumbnail } from './video.js';
 import { Audio, AUDIO_FILTERS } from './audio.js';
 import { readTilt, Rumble, CameraFeed } from './extras.js';
@@ -61,6 +62,7 @@ const refresh = { gaps: [], ms: 0, locked: false };
 let vsyncs = 0;
 let loading = false;           // a game or a backup is being opened
 let fast = false;
+let tvView = false;            // see the big menu
 // Speed over the last second, for the badge: frames run / frames due.
 const meter = { frames: 0, time: 0, pct: 100 };
 
@@ -80,7 +82,7 @@ function status(message, kind = 'info') {
   clearTimeout(toastTimer);
   toast.textContent = message;
   toast.className = kind;
-  toast.hidden = !message || !$('panel').hidden;
+  toast.hidden = !message || !($('panel').hidden || menu.view);
   toastTimer = setTimeout(() => { toast.hidden = true; }, kind === 'error' ? 8000 : 4000);
 }
 
@@ -90,14 +92,15 @@ function fail(err) {
 }
 
 // ------------------------------------------------------------ loading
-// Opens a file the user picked, dropped, or chose in the library.
-async function openFile(file) {
+// Opens a file the user picked, dropped, or chose in the library (then `from`
+// is its place there).
+async function openFile(file, from = null) {
   if (loading) return;
   loading = true;
   try {
     const game = await readGameFile(file);
     if (!game.system.core) throw new Error(`${game.system.name} games aren't supported yet.`);
-    await startGame(game);
+    await startGame({ ...game, from });
   } catch (err) {
     fail(err);
   } finally {
@@ -108,7 +111,7 @@ async function openFile(file) {
 // Starts a game: a new core with its BIOS, console and ROM, then the stored
 // save, then everything the settings and the panel have to add. The game before
 // it is closed only once this one has loaded.
-async function startGame({ name, bytes, system }) {
+async function startGame({ name, bytes, system, from }) {
   let core = await Core.create(system.core);
   const bios = await loadBios(core, system);
   core = bios.core;
@@ -153,7 +156,7 @@ async function startGame({ name, bytes, system }) {
     lastSave = core.saveRam();
   }
 
-  session = { core, system, name, gameKey, hash, lastSave, undo: null, clockAt,
+  session = { core, system, name, from, gameKey, hash, lastSave, undo: null, clockAt,
     ports: core.info.ports, setRegion,
     lcdFor: () => system.lcdColors?.(bytes, settings.gbModel) ?? null,
     saveFailed: false, saveUnread, carts: [null, null, null, null] };
@@ -180,6 +183,7 @@ async function startGame({ name, bytes, system }) {
   last = 0;
   audio.clear();
   audio.resume();
+  noteRecent();
   const cheatNote = await loadCheats();
   $('map-system').value = core.info.system_id;
   status(`${core.info.system_name}: ${name} loaded. ${biosNote}${saveNote}${cheatNote}`, 'ok');
@@ -243,6 +247,7 @@ async function closeGame() {
     if (session.saveFailed) exportSave();
     for (const cart of session.carts) if (cart?.saveFailed) exportCartSave(cart);
   }
+  noteRecent(true);
   session = null;
   fast = false;
   $('screen').classList.remove('aiming');
@@ -257,6 +262,16 @@ async function closeGame() {
   return true;
 }
 
+// Puts the running game first in the TV view's list of games played lately,
+// with a picture of where it is now if `picture`, else the one it had.
+function noteRecent(picture = false) {
+  const from = session?.from;
+  if (!from) return;
+  let thumb = recent.all().find(g => g.path === from.path && g.folder === from.folder)?.thumb ?? '';
+  if (picture) try { thumb = thumbnail(session.core.video()); } catch { /* none drawn yet */ }
+  recent.put({ ...from, thumb });
+}
+
 // ------------------------------------------------------------ main loop
 // Quicker controls (settings.runAhead): games take a few pictures to show
 // what a button does. After each real frame the core runs one or two more
@@ -269,6 +284,7 @@ function loop(t) {
   input.active = !!session && !paused;
   input.hotkeysOn = !!session;
   input.pollShortcuts();
+  if (menu.view) menu.poll(input.menuButtons(), t);
   if (!session || paused) { last = 0; return; }
   const { core } = session;
   runCartClocks(session);
@@ -1706,7 +1722,7 @@ $('close-game').onclick = async () => {
 
 // The settings panel opens and closes; closed, the game has the window.
 function applyPanel() {
-  $('panel').hidden = !settings.panelOpen;
+  $('panel').hidden = tvView || !settings.panelOpen;
   $('panel-toggle').setAttribute('aria-expanded', String(settings.panelOpen));
   if (settings.panelOpen) $('toast').hidden = true;
   requestAnimationFrame(() => video.redraw());
@@ -1919,20 +1935,23 @@ $('save-import').onchange = async ev => {
 
 // ------------------------------------------------------------ shortcuts
 // Player actions, each with a keyboard key or combination and, if the user
-// sets one, a controller button or combination; changeable in Controls.
+// sets one, a controller button or combination; changeable in Controls. The
+// big menu starts with both sticks pressed in, which no game's buttons use.
 // settings.hotkeys[id] = { keys: [codes], pad: [button numbers] | null };
-// a missing entry means the default key and no controller shortcut.
+// a missing entry means the defaults.
 const ACTIONS = [
   { id: 'save', label: 'Save state', key: 'F5', run: () => saveState() },
   { id: 'load', label: 'Load state', key: 'F8', run: () => loadState() },
   { id: 'pause', label: 'Pause or resume', key: 'F3', run: () => setPaused(!paused) },
   { id: 'fast', label: 'Fast forward', key: 'F4', run: () => setFast(!fast) },
+  { id: 'menu', label: 'Big menu', key: 'F2', pad: [10, 11], run: () => toggleMenu() },
 ];
 function shortcutFor(a) {
   const v = settings.hotkeys[a.id];
   if (typeof v === 'string') return { keys: [v], pad: null };   // older settings: one key
   const keys = Array.isArray(v?.keys) && v.keys.length
     ? v.keys.filter(k => typeof k === 'string') : [a.key];
+  if (!v) return { keys, pad: a.pad ?? null };
   const pad = Array.isArray(v?.pad) && v.pad.length ? v.pad.filter(Number.isInteger) : null;
   return { keys, pad };
 }
@@ -1942,7 +1961,9 @@ const padName = pad => (pad ? pad.map(describePadButton).join(' + ') : '—');
 
 // Hands the shortcuts to input.js, and names them wherever the page does.
 function applyHotkeys() {
-  input.shortcuts = ACTIONS.map(a => ({ ...shortcutFor(a), run: a.run }));
+  // With the big menu open, only its own shortcut works.
+  input.shortcuts = ACTIONS.map(a => ({ ...shortcutFor(a),
+    run: () => { if (!menu.view || a.id === 'menu') a.run(); } }));
   const name = id => keysName(shortcutFor(ACTIONS.find(a => a.id === id)).keys);
   $('pause').title = `Pause or resume (${name('pause')})`;
   $('fast').title = `Run at ${FAST_SPEED}× speed until pressed again (${name('fast')})`;
@@ -2379,6 +2400,7 @@ for (const type of ['pointerdown', 'pointerup', 'keydown'])
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     flushSave(false);
+    noteRecent(true);
     if (session && !paused) { autoPaused = true; setPaused(true); }
   } else if (autoPaused) {
     autoPaused = false;
@@ -2508,6 +2530,13 @@ async function readable(f) {
   let state = 'denied';
   try {
     state = await f.handle.queryPermission?.({ mode: 'read' }) ?? 'granted';
+    // The browser asks only after a click or a key; a controller's buttons
+    // don't count, and asking anyway would look like a refusal.
+    if (state === 'prompt' && navigator.userActivation?.isActive === false) {
+      status(`Click or press a key, then try again: the browser has to ask before it reads ` +
+        `${f.name}.`, 'error');
+      return false;
+    }
     if (state === 'prompt') state = await f.handle.requestPermission({ mode: 'read' });
   } catch { state = 'denied'; }
   if (state === 'prompt') {
@@ -2698,7 +2727,129 @@ async function playFromLibrary(g) {
     await chooseGbGame(port, file, g);
     return;
   }
-  await openFile(file);       // hides the library once the game starts
+  // Hides the library once the game starts.
+  await openFile(file, { folder: g.folder.name, path: g.path, name: g.name });
+}
+
+// ------------------------------------------------------- the big menu
+// Large text over the whole window (menu.js), and the TV view: the game alone
+// on the screen, with the big menu for everything else.
+const menu = new BigMenu($('big-menu'), { title: menuTitle, rows: menuRows, games: menuGames,
+  hasGame: () => !!session, closed: menuClosed });
+// Whether the menu paused the game, so closing it lets the game go on.
+let menuPaused = false;
+
+function openMenu(view) {
+  $('toast').hidden = true;
+  noteRecent(true);
+  if (session && !paused && !menu.view) { menuPaused = true; setPaused(true); }
+  if (!menu.view) refreshSlots().then(() => menu.refresh());
+  menu.open(view);
+}
+function toggleMenu() { if (menu.view) menu.close(); else openMenu('menu'); }
+function menuClosed() {
+  input.waitForRelease = true;
+  document.activeElement?.blur();
+  if (menuPaused && session && paused) setPaused(false);
+  menuPaused = false;
+}
+
+// Turns the TV view on or off. Asking to read the library's folders comes
+// first: the browser asks only right after a click, and not for a controller.
+async function setTvView(on) {
+  tvView = on;
+  document.body.classList.toggle('tv', on);
+  if (!on) {
+    if (!session) menu.close();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    applyPanel();
+    return;
+  }
+  if (!$('library').hidden) showLibrary(false);
+  applyPanel();
+  if (!session) openMenu('games');
+  for (const { handle } of lib.folders) try {
+    if (handle && await handle.queryPermission?.({ mode: 'read' }) === 'prompt')
+      await handle.requestPermission({ mode: 'read' });
+  } catch { /* asked again when one of its games is chosen */ }
+  // Filling the screen may be refused, for instance after a slow answer above.
+  // The view then fills the window.
+  if (tvView) document.documentElement.requestFullscreen?.().catch(() => {});
+}
+$('tv-view').onclick = () => setTvView(true);
+
+function menuTitle() { return session ? splitName(session.name).title : 'MULTI_EMU'; }
+
+// The value `by` places on from this one in a <select>, going around.
+function otherChoice(select, by) {
+  const n = select.options.length;
+  return select.options[(select.selectedIndex + by + n) % n].value;
+}
+
+// What the menu offers now.
+function menuRows() {
+  const rows = [], done = run => () => { run(); menu.close(); };
+  const preset = (label, group) => {
+    const box = $(`${group}-preset`);
+    if (!box.disabled) rows.push({ label, value: box.selectedOptions[0]?.text ?? '',
+      change: by => choosePreset(group, otherChoice(box, by)) });
+  };
+  if (session) {
+    const slot = $('slot');
+    rows.push({ label: 'Continue', run: done(() => { menuPaused = true; }) },
+      { label: 'Save state', run: done(saveState) },
+      { label: 'Load state', run: done(loadState) },
+      { label: 'Slot', value: slot.selectedOptions[0]?.text.replace(/^Slot /, '') ?? '',
+        change: by => {
+          settings.slot = +otherChoice(slot, by);
+          slot.value = String(settings.slot);
+          persist();
+        } },
+      { label: 'Fast forward', value: fast ? 'On' : 'Off', run: done(() => setFast(!fast)) });
+  }
+  if (!session || !session.handheld) preset(session ? 'Picture' : 'Picture, TV consoles', 'tv');
+  if (!session || session.handheld) preset(session ? 'Picture' : 'Picture, handhelds', 'handheld');
+  rows.push({ label: 'Volume', value: settings.muted ? 'Muted' : `${$('volume').value}%`,
+    change: by => {
+      const box = $('volume');
+      box.value = String(Math.max(0, Math.min(100, Math.round(+box.value / 10 + by) * 10)));
+      box.dispatchEvent(new Event('input'));
+      box.dispatchEvent(new Event('change'));
+    } });
+  if (session) rows.push({ label: 'Reset', run: done(() => $('reset').click()) });
+  rows.push({ label: session ? 'Choose another game' : 'Choose a game',
+    run: () => openMenu('games') });
+  rows.push({ label: tvView ? 'Leave TV view' : 'TV view', run: () => {
+    const leave = tvView;
+    setTvView(!leave);
+    if (leave || session) menu.close();
+  } });
+  return rows;
+}
+
+// The tabs of the list of games: those played lately, then each kind there is.
+function menuGames() {
+  const all = lib.folders.flatMap(f => f.games.map(g => ({ ...g, folder: f })))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base',
+      numeric: true }));
+  const tile = (g, thumb = '') => ({ ...splitName(g.name), thumb, play: () => playFromMenu(g) });
+  const lately = recent.all().map(r => {
+    const g = all.find(x => x.path === r.path && x.folder.name === r.folder);
+    return g && tile(g, r.thumb);
+  }).filter(Boolean);
+  const note = all.length ? 'Games you play from the library are listed here.'
+    : 'No games here yet. Leave the TV view and add a folder of games in the Library.';
+  return [{ id: 'recent', name: 'Recent', note, games: lately },
+    ...KINDS.map(k => ({ id: k.id, name: k.name,
+      games: all.filter(g => g.kind === k.id).map(g => tile(g)) })).filter(k => k.games.length)];
+}
+
+// Starts a game from the menu, which closes once the game runs.
+async function playFromMenu(g) {
+  const before = session;
+  lib.pick = null;
+  await playFromLibrary(g);
+  if (session && session !== before) { menuPaused = false; menu.close(); }
 }
 
 // ---- start ----

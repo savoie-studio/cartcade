@@ -37,5 +37,21 @@ const right = code('n64', 'STICKRIGHT');
 send('keydown', right); send('keyup', right); input.poll('n64', 4);
 const pushed = input.stick('n64', 0).x; input.poll('n64', 4);
 ok('the stick too', pushed > 0 && input.stick('n64', 0).x === 0);
+// A key held since before the game could take it only repeats.
+window.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }),
+  { code: A, repeat: true }));
+ok('a key held since before is not a press', poll() === 0);
+// After a menu, a controller's held button waits until it is let go.
+const pad = { id: 'made up', index: 0, mapping: 'standard', axes: [1, 0, 0, 0],
+  buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: i === 1 })) };
+navigator.getGamepads = () => [pad];
+input.waitForRelease = true;
+input.poll('n64', 4);
+ok('a button held as a menu closes does nothing', poll() === 0 && input.stick('n64', 0).x === 0);
+pad.buttons[1].pressed = false;
+pad.axes[0] = 0;
+poll();
+pad.buttons[1].pressed = true;
+ok('its next press does', poll() !== 0);
 console.log(failures ? 'FAIL' : 'PASS');
 process.exit(failures ? 1 : 0);
