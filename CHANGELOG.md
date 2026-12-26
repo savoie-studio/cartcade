@@ -2,6 +2,7 @@
 
 ## Next
 
+- Famicom Disk System: disk games (.fds) play, with the drive's extra sound channel and saving to disk. They need the drive's own BIOS file, added in Settings under System, BIOS. A game gets the disk side it asks for by itself, and you can change sides by hand in the Disk panel or the big menu.
 - NES: the Zapper, aimed and fired with the mouse (Duck Hunt, Hogan's Alley, Wild Gunman and others), Arkanoid's paddle, and the Four Score for up to four players.
 - Super Nintendo: the mouse (Mario Paint) and the multitap for up to five players (Super Bomberman and others).
 - Accessories are plugged in by themselves for the games that need them, and can be chosen under Controls.

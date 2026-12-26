@@ -888,6 +888,7 @@ static void vrc7_audio_tick(void) {
     }
 }
 #include "sunsoft5b_sound.h"
+#include "famicom_disk_sound.h"
 /* Per-channel volume for audio filters (a host setting, not
    machine state). 1.0 = normal; at 1.0 every product is exact, so output is
    bit-identical to the unscaled mixer. Order: Pulse 1, Pulse 2, Triangle,
@@ -916,6 +917,7 @@ static float sound_mix(void) {
     return (pulse + tnd + (float)vrc6_audio_output() * 0.0045f * ev
                + (float)n163_audio_sample * 0.0025f * ev
                + (mapper_id == 85 ? (float)vrc7_audio_sample * 0.000018f * ev : 0.0f) + s5b_out * ev
+               + (mapper_id == 20 ? fds_level * ev : 0.0f)
                - m5pulse * ev - (mapper_id == 5 ? (float)mmc5_pcm_level * 0.0004f * ev : 0.0f))
         * 30000.0f;
 }
@@ -1090,6 +1092,7 @@ static void apu_tick(void) {
         n163_audio_tick();
         vrc7_audio_tick();
         s5b_tick();
+        if (mapper_id == 20) fds_sound_tick();
         sound_run(1);
     }
 }
@@ -1123,7 +1126,8 @@ static u32 apu_plan(void) {
     if ((mapper_id == 5
             && ((mmc5_pulse[0].enable && mmc5_pulse[0].len)
                 || (mmc5_pulse[1].enable && mmc5_pulse[1].len)))
-        || mapper_id == 19 || mapper_id == 24 || mapper_id == 26 || mapper_id == 85 || s5b_on)
+        || mapper_id == 19 || mapper_id == 20 || mapper_id == 24 || mapper_id == 26
+        || mapper_id == 85 || s5b_on)
         return 0;
     if (apu_frame_reset_delay || (dmc_request && dmc_delay) || (late_halts | late_lens)) return 0;
     n = dmc_timer;
@@ -2985,11 +2989,16 @@ static void mapper_write(u16 addr, u8 val) {
         set_chr_bank(val & 3);
     }
 }
+#include "famicom_disk.h"
 /* The cartridge counters that count CPU cycles, at the start of each one. */
 static u8 board_counts; /* this board counts CPU cycles; set at load */
 static void mapper_cpu_tick(void) {
     u32 cycles = 1;
     if (oc_left || !board_counts) return;
+    if (mapper_id == 20) {
+        fds_tick();
+        return;
+    }
     if (mapper_id == 105 && m105_state && !(mmc1_chr0 & 0x10)) {
         u32 target = 0x20000000u | ((u32)M105_DIP << 25);
         if (m105_counter < target && m105_counter + cycles >= target) mapper_irq = 1;
@@ -3140,6 +3149,12 @@ static u8 cpu_read_value(u16 addr) {
         if (addr == 0x4017) return controller2_connected ? controller_read(1) : 0;
         return cpu_data_bus;
     }
+    if (mapper_id == 20 && addr < 0x8000) {
+        if (addr >= 0x6000) return mmc1_banked_ram[addr - 0x6000];
+        if (addr >= 0x4030 && addr <= 0x4033) return fds_read(addr);
+        if (addr >= 0x4040 && addr <= 0x4097) return fds_sound_read(addr, cpu_data_bus);
+        return cpu_data_bus;
+    }
     if (mapper_id == 19 && addr >= 0x4800 && addr < 0x6000) {
         if (addr < 0x5000) {
             u8 pos = n163_addr & 0x7f, value = N163_CHIP[pos];
@@ -3210,6 +3225,8 @@ static u8 cpu_read_value(u16 addr) {
         u32 mo = mapper_id == 5 ? mmc5_ram_offset(addr) : 0;
         u8 r = (mapper_id == 5 && mmc5_prg_is_ram(addr))
             ? (((mmc5_ram_config == 1 || mmc5_ram_config == 3) && mo >= 0x8000) ? 0 : mmc5_ram[mo])
+            : mapper_id == 20 ? (addr < 0xE000 ? mmc1_banked_ram[addr - 0x6000]
+                                               : fds_bios[addr & 0x1fff])
             : prg_read_raw(addr);
         for (u32 k = 0; k < rom_cheat_count; k++)
             if (rom_cheats[k].addr == addr
@@ -3258,6 +3275,15 @@ static void cpu_write_mapped(u16 addr, u8 val) {
             return;
         }
         apu_write(addr, val);
+        return;
+    }
+    if (mapper_id == 20) {
+        if (addr >= 0x6000 && addr < 0xE000)
+            mmc1_banked_ram[addr - 0x6000] = val;
+        else if (addr >= 0x4020 && addr <= 0x4026)
+            fds_write(addr, val);
+        else if (addr >= 0x4040 && addr <= 0x408A)
+            fds_sound_write(addr, val);
         return;
     }
     if (mapper_id == 19 && addr >= 0x4800 && addr < 0x6000) {
@@ -4545,6 +4571,7 @@ EXPORT void nes_init(void) {
     rc168_hold = 0;
     m228_addr = 0x8000;
     if (mapper_id == 228) mirror_mode = 1; /* as if $8000 were written with 0 */
+    if (mapper_id == 20) fds_reset();
     mem_zero(m389_regs, sizeof(m389_regs));
     if (mapper_id == 389 || mapper_id == 41) mirror_mode = 1; /* registers cleared: vertical */
     mmc3_a001 = 0;
@@ -4650,11 +4677,11 @@ EXPORT void nes_soft_reset(void) {
     u8 palette_before[sizeof(palette_ram)];
     u8 *cart = mapper_id == 19 ? n163_save
         : mapper_id == 5 ? mmc5_ram
-        : (mapper_id == 1 && mmc1_ram_mode) ? mmc1_banked_ram
+        : (mapper_id == 20 || (mapper_id == 1 && mmc1_ram_mode)) ? mmc1_banked_ram
         : prg_ram;
     u32 cart_len = mapper_id == 19 ? sizeof(n163_save)
         : mapper_id == 5 ? sizeof(mmc5_ram)
-        : (mapper_id == 1 && mmc1_ram_mode) ? sizeof(mmc1_banked_ram)
+        : (mapper_id == 20 || (mapper_id == 1 && mmc1_ram_mode)) ? sizeof(mmc1_banked_ram)
         : sizeof(prg_ram);
     mem_copy(cpu_before, cpu_ram, sizeof(cpu_before));
     mem_copy(cart_before, cart, cart_len);
@@ -4698,6 +4725,13 @@ EXPORT void nes_run_frame(void) {
     u32 backdrop = fb_color(ppu_palette_read(0));
     for (u32 i = 0; i < SCREEN_W * SCREEN_H; i++) framebuffer[i] = backdrop;
 
+    if (mapper_id == 20) {
+        fds_frame();
+        while (frame_count == start_frame) {
+            if (pc == FDS_HOOK && fds_hook_ok) fds_choose_side();
+            cpu_step();
+        }
+    }
     while (frame_count == start_frame) cpu_step();
     apu_catch_up();
 }
@@ -4794,9 +4828,32 @@ EXPORT u32 nes_get_oam_ptr(void) { return (u32)(u64)&oam[0]; }
 /* Only the NES 2.0 header says which console a game is for in a way that can
    be trusted; the host may know better from the file's name. */
 EXPORT u32 nes_apply_region(void) {
+    if (mapper_id == 20) { /* the disk system was only sold in Japan */
+        pal = 0;
+        pre_line = 261;
+        return 0;
+    }
     pal = region_choice ? region_choice == 2 : (rom_input[7] & 12) == 8 && (rom_input[12] & 3) == 1;
     pre_line = pal ? 311 : 261;
     return pal;
+}
+
+/* Starts a disk, whose sides become tracks. The adapter set fds_tracks. */
+static u32 nes_load_disk(u32 len) {
+    fds_sides = (len - fds_file_start) / FDS_SIDE;
+    if (!fds_sides || fds_sides > FDS_SIDES_MAX) return 18;
+    if (!fds_bios_ok) return 19;
+    if (!fds_tracks) return 20;
+    mapper_id = 20;
+    nes_apply_region();
+    prg_banks = 2;
+    chr_ram_1k = 8;
+    is_chr_ram = board_counts = 1;
+    rom_len = len;
+    for (u32 i = 0; i < fds_sides; i++)
+        fds_make_track(i, rom_input + fds_file_start + i * FDS_SIDE);
+    nes_init();
+    return 0;
 }
 
 /* Reads the header and starts the game. Returns 0, or a number for why not:
@@ -4804,6 +4861,7 @@ EXPORT u32 nes_apply_region(void) {
    wrong. */
 EXPORT u32 nes_load_rom(u32 len) {
     if (len < 16 || len > ROM_CAPACITY) return 1;
+    if (fds_is_disk(len)) return nes_load_disk(len);
     if (rom_input[0] != 'N' || rom_input[1] != 'E' || rom_input[2] != 'S' || rom_input[3] != 0x1a)
         return 2;
     u8 nes2 = (rom_input[7] & 12) == 8;

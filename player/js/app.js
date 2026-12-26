@@ -36,6 +36,7 @@ const DEFAULTS = {
   audioFilter: 'off', volume: 0.8, muted: false, channelVolumes: {},
   slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
   gbModel: 0, nesRegion: 0, nesDevice: 'auto', snesDevice: 'auto', scopeTurbo: false,
+  diskAuto: true,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
   fastMute: false,
@@ -179,6 +180,7 @@ async function startGame({ name, bytes, system, from }) {
   applyCrop();
   applyChannelVolumes();
   core.setOverclock(settings.overclock);
+  core.setDiskAuto(settings.diskAuto);
   applyAccessory();
   if (core.hasPaks()) {
     paused = true;                      // not a frame before its Transfer Paks are filled
@@ -199,11 +201,22 @@ async function startGame({ name, bytes, system, from }) {
   noteRecent();
   const cheatNote = await loadCheats();
   $('map-system').value = core.info.system_id;
-  status(`${core.info.system_name}: ${name} loaded. ${biosNote}${saveNote}${cheatNote}`, 'ok');
+  status(`${consoleName()}: ${name} loaded. ${biosNote}${saveNote}${cheatNote}`, 'ok');
   updateUi();
   renderControls();
   renderChannels();
   refreshSlots();
+}
+
+// Whether a system takes a BIOS, which with a core for two systems differs.
+function biosNeed({ core, needsBios }) {
+  if (needsBios !== undefined) return needsBios ? BIOS.REQUIRED : BIOS.NONE;
+  return CORE_INFO[core]?.bios ?? BIOS.NONE;
+}
+
+// The running game's console, as the core has it, or the disk drive.
+function consoleName() {
+  return session.system.like ? session.system.name : session.core.info.system_name;
 }
 
 // The files kept for a system: a list for systems with several chip files
@@ -217,7 +230,7 @@ function biosList(rec) { return !rec ? [] : rec.files ?? [rec]; }
 // one is left out (the core stays as if it hadn't been offered).
 // Returns { core, note }.
 async function loadBios(core, system) {
-  const need = core.info.bios;
+  const need = biosNeed(system);
   if (need === BIOS.NONE) return { core, note: '' };
   let rec = null;
   try { rec = await biosFiles.get(system.id); } catch { /* storage unavailable: as if none */ }
@@ -859,7 +872,7 @@ async function loadCheats() {
     let stored = [];
     try { stored = await cheats.get(s.gameKey) ?? []; } catch { /* storage unavailable: none */ }
     if (s !== session) return '';
-    s.cheats.list = stored.map(c => readCheat(s.system.id, c));
+    s.cheats.list = stored.map(c => readCheat(s.core.info.system_id, c));
     applyCheats();
   }
   clearCheatForm();
@@ -919,7 +932,7 @@ function editCheat(name, code, type, cheat) {
 function submitCheat() {
   if (!session?.cheats) return;
   const code = $('cheat-code').value.trim();
-  const c = readCheat(session.system.id, {
+  const c = readCheat(session.core.info.system_id, {
       name: $('cheat-name').value.trim() || code.split('\n')[0], code,
       type: $('cheat-type').value, on: true });
   $('cheat-error').textContent = c.problem;
@@ -946,7 +959,7 @@ async function importCheats(file) {
     if (file.size > 1 << 20) throw new Error('This isn\'t a cheat file (.cht).');
     const { list, skipped } = readCht(await file.text());
     if (s !== session) return;
-    const read = list.map(c => readCheat(s.system.id, c));
+    const read = list.map(c => readCheat(s.core.info.system_id, c));
     const bad = read.filter(c => !c.program).length;
     if (!read.length) throw new Error(`${file.name} has no cheat codes in it.`);
     if (bad === read.length)
@@ -982,7 +995,7 @@ function renderCheats() {
   if (!state) return;
   $('cheats-export').disabled = !state.list.length;
   $('cheat-type-row').hidden = session.system.id !== 'gba';
-  $('cheat-examples').textContent = `For example ${exampleCodes(session.system.id)}.`;
+  $('cheat-examples').textContent = `For example ${exampleCodes(session.core.info.system_id)}.`;
   $('cheat-list').replaceChildren(...state.list.map(c => {
     const li = document.createElement('li');
     const label = document.createElement('label');
@@ -1043,14 +1056,15 @@ function renderSearch() {
   $('search-results').hidden = !rows.length;
   $('search-results').tBodies[0].replaceChildren(...rows.map(r => {
     const tr = document.createElement('tr');
-    for (const v of [addressText(session.system.id, r.address), r.value, r.before])
+    for (const v of [addressText(session.core.info.system_id, r.address), r.value, r.before])
       tr.insertCell().textContent = String(v);
     const use = document.createElement('button');
     use.textContent = 'Use';
     use.title = 'Make a cheat that holds this value';
     use.setAttribute('aria-label', `Make a cheat for ${tr.cells[0].textContent}`);
     use.onclick = () => editCheat('',
-        holdCode(session.system.id, r.address, search.size, +tr.cells[1].textContent), 'auto',
+        holdCode(session.core.info.system_id, r.address, search.size,
+          +tr.cells[1].textContent), 'auto',
           null);
     tr.insertCell().append(use);
     return tr;
@@ -1212,7 +1226,7 @@ function splitOldLook() {
 // is often half blanked.
 function applyCrop() {
   const side = settings.nesEdges;
-  video.crop = session?.system.id === 'nes' ?
+  video.crop = session?.core.info.system_id === 'nes' ?
       { left: side ? 16 : 0, right: side ? 8 : 0, top: 8, bottom: 8 } : null;
 }
 
@@ -1241,7 +1255,7 @@ function biosFileCard(name, details) {
 async function renderBios() {
   const rows = [];
   for (const sys of SYSTEMS.filter(s => s.core)) {
-    const need = CORE_INFO[sys.core]?.bios ?? BIOS.NONE;
+    const need = biosNeed(sys);
     if (need === BIOS.NONE) continue;
     const files = biosList(await biosFiles.get(sys.id).catch(() => null));
     const row = document.createElement('div');
@@ -1439,7 +1453,7 @@ async function importBiosFolder(fileList) {
   const lines = [];
   try {
     for (const sys of SYSTEMS.filter(s => s.core && s.id !== 'test')) {
-      if ((CORE_INFO[sys.core]?.bios ?? BIOS.NONE) === BIOS.NONE) continue;
+      if (biosNeed(sys) === BIOS.NONE) continue;
       const core = await Core.create(sys.core);
       const kept = biosList(await biosFiles.get(sys.id).catch(() => null));
       if (sys.biosMulti) {
@@ -1557,7 +1571,7 @@ function updateUi() {
   applyTouch();
   $('paused-badge').hidden = !(on && paused);
   $('placeholder').hidden = on;
-  $('game-title').textContent = on ? `${session.core.info.system_name} — ${session.name}` : '';
+  $('game-title').textContent = on ? `${consoleName()} — ${session.name}` : '';
   $('now-playing').textContent = on ? splitName(session.name).title : '';
   $('screen').setAttribute('aria-label',
       on ? `Game screen: ${session.core.info.system_name}, ` +
@@ -1712,6 +1726,13 @@ function initSettingsUi() {
     applyAccessory();
     renderControls();
   };
+  const da = $('disk-auto');
+  da.checked = settings.diskAuto;
+  da.onchange = () => {
+    settings.diskAuto = da.checked;
+    persist();
+    session?.core.setDiskAuto(da.checked);
+  };
   const tm = $('tilt-mouse');
   tm.checked = settings.tiltMouse;
   tm.onchange = () => { settings.tiltMouse = tm.checked; persist(); };
@@ -1731,7 +1752,7 @@ function initSettingsUi() {
   turbo.onchange = () => { settings.scopeTurbo = turbo.checked; persist(); };
 
   const mapSys = $('map-system');
-  for (const s of SYSTEMS)
+  for (const s of SYSTEMS.filter(s => !s.like))
     mapSys.add(new Option(s.name + (s.core ? '' : ' (not built yet)'), s.id));
   mapSys.value = 'test';
   mapSys.onchange = renderControls;
@@ -2183,10 +2204,10 @@ const startAudio = () => {
 // Puts the chosen accessory in the console's ports, or the one that suits the
 // game (accessories.js).
 function applyAccessory() {
-  const all = ACCESSORIES[session?.system.id];
+  const id = session?.core.info.system_id, all = ACCESSORIES[id];
   if (!all) { pointer.use(''); return; }
-  const { core, system } = session;
-  session.device = accessoryFor(system.id, settings[`${system.id}Device`], core.wantedDevice(),
+  const { core } = session;
+  session.device = accessoryFor(id, settings[`${id}Device`], core.wantedDevice(),
     input.pads().length);
   const { ports, mouse } = all[session.device];
   ports.forEach((kind, port) => core.setDevice(port, kind));
@@ -2213,9 +2234,14 @@ screenEl.addEventListener('pointerleave', () => { mouseTilt.x = mouseTilt.y = 0;
 // Shows the panel's controls for what this cartridge or console has.
 function setUpExtras() {
   const x = session.extras = session.core.extras(), paks = session.core.hasPaks();
-  $('extras').hidden = !paks && !Object.values(x).some(Boolean);
+  const sides = session.core.diskSides();
+  $('extras').hidden = !paks && !sides && !Object.values(x).some(Boolean);
   $('extras').querySelector('summary').textContent = paks ? 'Controller Paks and rumble'
-    : 'Cartridge extras';
+    : sides ? 'Disk' : 'Cartridge extras';
+  $('extras-disk').hidden = !sides;
+  $('disk-side').replaceChildren(new Option('No disk', -1),
+    ...Array.from({ length: sides }, (_, i) => new Option(diskSideName(i, sides), i)));
+  showDiskSide();
   $('extras-pak').hidden = !paks;
   $('extras-tilt').hidden = !x.tilt && !x.gyro;
   $('extras-rumble').hidden = !x.rumble;
@@ -2231,6 +2257,24 @@ function setUpExtras() {
   mouseTilt.seen = mouseTilt.x;
   showCamera();
 }
+
+// Two sides to a disk, as the labels have them.
+function diskSideName(side, sides) {
+  return (sides > 2 ? `Disk ${(side >> 1) + 1}, side ` : 'Side ') + 'AB'[side & 1];
+}
+// The core changes sides by itself too, so the choice follows it.
+function showDiskSide() {
+  if (!session?.core.diskSides()) return;
+  const now = String(session.core.diskSide());
+  if ($('disk-side').value !== now) $('disk-side').value = now;
+}
+setInterval(showDiskSide, 500);
+$('disk-side').onchange = ev => {
+  if (!session) return;
+  session.core.setDisk(+ev.target.value);
+  status(+ev.target.value < 0 ? 'The disk is out.'
+    : `${ev.target.selectedOptions[0].text} goes into the drive.`, 'ok');
+};
 
 // What is in the Nintendo 64's controllers: one Pak each, the user's choice
 // for this game. A Controller Pak (which some games save to) goes only in
@@ -2898,6 +2942,12 @@ function menuRows() {
           slot.value = String(settings.slot);
           persist();
         } },
+      ...(session.core.diskSides() ? [{ label: 'Disk',
+        value: $('disk-side').selectedOptions[0]?.text ?? '',
+        change: by => {
+          $('disk-side').value = otherChoice($('disk-side'), by);
+          $('disk-side').dispatchEvent(new Event('change'));
+        } }] : []),
       { label: 'Fast forward', value: fast ? 'On' : 'Off', run: done(() => setFast(!fast)) },
       { label: 'Fast forward speed', value: `×${settings.fastSpeed}`, change: by => {
         const range = $('fast-speed');

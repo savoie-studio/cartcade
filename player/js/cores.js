@@ -43,7 +43,7 @@ export const CORE_INFO = {
   "cores/nes.wasm": {
     "system_id": "nes",
     "core_version": "1.0.0",
-    "bios": 0,
+    "bios": 1,
     "buttons": 3135,
     "ports": 4,
     "channels": [

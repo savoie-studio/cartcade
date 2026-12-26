@@ -11,6 +11,7 @@
 import { samples } from './state_samples.mjs';
 import { buildRom as nintendo64 } from './n64_synthetic_rom.mjs';
 import { buildRom as pakCheck } from './n64_gbpak.mjs';
+import { makeBios, makeDisk } from './made_disk.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -999,6 +1000,7 @@ async function backupChecks(send) {
     hotkeys: { pause: { keys: ['KeyP'], pad: [8, 5] } }, panelOpen: false, overclock: 150,
     gbModel: 2, nesRegion: 2,
       nesDevice: 'paddle', snesDevice: 'gun', scopeTurbo: true, tiltMouse: true, rumble: false,
+      diskAuto: false,
       light: 200,
       tvCable: 'composite', panelTab: 'system', touchButtons: 'off',
       ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6,
@@ -1087,10 +1089,10 @@ async function backupChecks(send) {
       $('nes-region').value, $('mute').checked, $('integer-scale').checked, $('trim-edges').checked,
       $('scope-turbo').checked, $('run-ahead').value, $('tv-cable').value, $('ghosting').checked,
       $('nes-edges').checked, $('slot').value, $('panel').hidden, $('fast-speed').value,
-      $('fast-mute').checked];
+      $('fast-mute').checked, $('disk-auto').checked];
     if (JSON.stringify(shown) !== JSON.stringify([want.filter, want.handheldFilter,
       want.audioFilter, '150', '2', '2', true, true, true,
-      true, '2', 'composite', true, true, '3', true, '6', true]))
+      true, '2', 'composite', true, true, '3', true, '6', true, false]))
       throw new Error(JSON.stringify(shown));
     $('test-system').click(); await sleep(900);
     const slot = !$('slot').options[2].text.includes('empty'),
@@ -1468,6 +1470,51 @@ async function inBrowser(url, section) {
   } finally { await browser.close(); }
 }
 
+// The Famicom Disk System: no game without its BIOS, then the disk's sides,
+// its save, and the settings it shares with the NES.
+async function diskChecks(send) {
+  const results = [], bios = Buffer.from(makeBios()).toString('base64'),
+    disk = Buffer.from(makeDisk()).toString('base64');
+  const check = async (label, body) => {
+    try {
+      results.push([label, await inPage(send, `
+        const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+        const give = (id, data, name) => {
+          const dt = new DataTransfer(); dt.items.add(new File([data], name));
+          $(id).files = dt.files; $(id).dispatchEvent(new Event('change'));
+        };
+        const said = () => $('status').textContent, disk = bytes('${disk}');
+        ${body}`) === true]);
+    } catch (err) { results.push([`${label}: ${err.message.split('\n')[0]}`, false]); }
+  };
+  await check('a disk without its BIOS says what it needs', `
+    $('mute').checked || $('mute').click();
+    give('file', disk, 'made up.fds'); await sleep(900);
+    return said().includes('need a BIOS file') && $('extras').hidden;`);
+  await check('the disk system takes its BIOS, and the NES asks for none', `
+    give('bios-file-fds', bytes('${bios}'), 'made.bios'); await sleep(600);
+    return !$('bios-file-nes') && said().includes('made.bios');`);
+  await check('a disk plays, with its sides to choose from', `
+    give('file', disk, 'made up.fds'); await sleep(900);
+    const names = [...$('disk-side').options].map(o => o.text).join();
+    if (!said().includes('loaded')) throw new Error(said());
+    if (!$('game-title').textContent.startsWith('Famicom Disk System')) return false;
+    return !$('extras').hidden && !$('extras-disk').hidden && names === 'No disk,Side A,Side B' &&
+      $('disk-side').value === '0' && $('map-system').value === 'nes';`);
+  await check('the disk can be turned over', `
+    $('disk-side').value = '1'; $('disk-side').dispatchEvent(new Event('change'));
+    await sleep(1600);
+    return $('disk-side').value === '1' && said().includes('Side B');`);
+  await check('a disk with changes is kept as its save', `
+    const changed = disk.slice(16); changed[57] = 9;
+    give('save-import', changed, 'made up.sav'); await sleep(900);
+    if (!said().includes('Save imported')) throw new Error(said());
+    give('file', disk, 'made up.fds'); await sleep(900);
+    if (!said().includes('Game save restored')) throw new Error(said());
+    return $('disk-side').value === '0';`);
+  return results;
+}
+
 // The checks listed at the top, one after another in one page.
 async function pageChecks(send) {
   const results = [];
@@ -1482,7 +1529,7 @@ async function pageChecks(send) {
 // The sections don't need each other, so they run side by side. A section that
 // breaks off counts as one failure; the others still finish.
 const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockChecks, extrasChecks,
-  menuChecks, touchChecks];
+  menuChecks, touchChecks, diskChecks];
 async function checkBuild(target) {
   const dir = target === 'dist' ? join(root, 'dist') : join(root, 'player');
   const page = target === 'dist' ? 'MULTI_EMU.html' : 'index.html';

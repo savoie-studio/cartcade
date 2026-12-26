@@ -92,6 +92,11 @@ nes_contract() {
     printf '%-22s ' "$(basename "$rom" .nes)"
     node tests/core_contract.mjs player/cores/nes.wasm "$rom" | tail -1
   done
+  echo
+  echo "== NES: Famicom Disk System"
+  node tests/disk_system.mjs "$ROMS"
+  node tests/core_contract.mjs player/cores/nes.wasm "$ROMS/made.fds" \
+    --bios "$ROMS/made.bios" | tail -1
 
   echo
   echo "== Player: save states tagged with their game"

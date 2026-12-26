@@ -15,6 +15,7 @@ import { MAX_ROM_BYTES } from './rom.js';
 // kind here, though one core runs both.
 export const KINDS = [
   { id: 'nes', name: 'NES' },
+  { id: 'fds', name: 'Famicom Disk System' },
   { id: 'gb', name: 'Game Boy' },
   { id: 'gbc', name: 'Game Boy Color' },
   { id: 'gba', name: 'Game Boy Advance' },
@@ -23,7 +24,7 @@ export const KINDS = [
 ];
 
 const KIND_BY_EXT = {
-  nes: 'nes', gb: 'gb', gbc: 'gbc', cgb: 'gbc', gba: 'gba',
+  nes: 'nes', fds: 'fds', gb: 'gb', gbc: 'gbc', cgb: 'gbc', gba: 'gba',
   sfc: 'snes', smc: 'snes', z64: 'n64', n64: 'n64', v64: 'n64'
 };
 const MAX_ZIP_BYTES = 256 * 1024 * 1024;
@@ -48,6 +49,9 @@ export async function identify(file, name = file.name) {
   switch (kind) {
     case 'nes': return head[0] === 0x4E && head[1] === 0x45 && head[2] === 0x53 &&
       head[3] === 0x1A ? 'nes' : null;
+    // With a header, or straight away the text every disk side starts with.
+    case 'fds': return ['FDS\x1A', '\x01*NINTENDO-HVC*'].some(mark =>
+      [...mark].every((c, i) => head[i] === c.charCodeAt(0))) ? 'fds' : null;
     case 'gb': case 'gbc':
       // The start of the Nintendo logo every cartridge carries; a Color-only
       // game (byte 0x143 = 0xC0) is a Color game whatever its name says.

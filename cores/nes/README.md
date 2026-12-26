@@ -4,6 +4,7 @@ The NES core began as the last release (build 6.23) of NES_EMU, an earlier, unpu
 
 - `src/nes.c`: the console, begun from NES_EMU's source.
 - `src/sunsoft5b_sound.h`: our own Sunsoft 5B sound chip.
+- `src/famicom_disk.h` and `src/famicom_disk_sound.h`: our own Famicom Disk System drive and sound channel.
 - `src/vrc7_sound.h`: our own VRC7 sound chip, with tables written by `tools/make_vrc7_tables.py`.
 - `src/palette.h`: our own colors, worked out from the console's video signal by `tools/make_nes_palette.py`.
 - `nes_core.c`: the adapter. It includes `src/nes.c` in the same file, which gives it access to the core's internal variables.
@@ -28,16 +29,26 @@ The NES core began as the last release (build 6.23) of NES_EMU, an earlier, unpu
 11. **`src/nes.c`, `fb_color` and `src/palette.h`:** the JSNES palette is replaced by one made from the measured video signal, with a table for each setting of the tint bits and one for European consoles.
 12. **`src/nes.c`, layout:** split into even, shorter lines, with a comment on each part (December 2026). The compiled core is the same byte for byte.
 13. **`src/nes.c`, graphics changed while a line is drawn:** a board's pattern banks, mirroring and other picture registers now take effect from the dot they are written at, on every board (`raster_flush_prefix`), and a line's sprites keep the patterns read during the line before (`sprite_keep`). Before, several boards, the MMC3 among them, applied a change to the whole line.
+14. **`src/nes.c`, Famicom Disk System:** disks run as `mapper_id` 20, with the code in `src/famicom_disk.h`. Cartridges run exactly as before.
 
 Nothing else in `src/` changed.
 
 ## What the adapter adds
 
-- **Save states** cover the whole machine. `NES_STATE` in `nes_core.c` lists every variable that is saved. `tests/nes_state_coverage.py` reads the core's syntax tree and fails if any variable is neither saved nor excluded with a stated reason. Currently 301 are saved and 49 are excluded. The state format is version 17. States from earlier versions are refused with a message, because the machine state grew. A state is tied to the exact game file by its hash.
+- **Save states** cover the whole machine. `NES_STATE` in `nes_core.c` lists every variable that is saved. `tests/nes_state_coverage.py` reads the core's syntax tree and fails if any variable is neither saved nor excluded with a stated reason. Currently 349 are saved and 76 are excluded. The state format is version 17. States from earlier versions are refused with a message, because the machine state grew. A state is tied to the exact game file by its hash.
 - **Game saves** are reported only for cartridges whose header says they have a battery. (The core itself reports memory for every cartridge; NES_EMU's player made the same check in its own code.) A power cycle keeps the battery memory.
 - **Controllers:** both ports always have a standard controller. `emu_set_device(1, kind)` adds a Zapper (it sees light from bright dots near its aim for the 19 to 26 lines after the beam drew them), Arkanoid's paddle, or a Four Score with pads 3 and 4. The Zapper and the paddle leave pad 2 working, as on the Famicom. `emu_wanted_device` answers from byte 15 of an NES 2.0 header. Pressing opposite directions together (Up+Down or Left+Right) sends neither, because a real D-pad can't do it and some games break if it happens.
 - **Picture:** 256×240, all of it; the player trims the lines a television hid. Where a game hides the left 8 dots, they are black. The pixel aspect ratio is 8:7, so the image is shown slightly wider, like an NTSC TV.
 - **Sound:** 44,100 Hz mono, sent to the player as identical left and right channels.
+
+## Famicom Disk System
+
+- **Files:** `.fds`, with or without the 16-byte header, 1 to 8 sides of 65,500 bytes. The drive's BIOS (8 KiB) is needed, and never included.
+- **Drive:** each side is kept as a track: the gaps, marks, blocks and checksums that pass the head, a byte every 149⅓ CPU cycles. So loading takes as long as it did, and fast forward shortens it. Writing changes the track.
+- **Saves and states:** the save is every side in the file's form, made from the tracks. A state holds the sides that differ from the file, and which BIOS it was made with; one made with another is refused.
+- **Changing sides:** when the BIOS is about to compare a disk's label with what the game wants, the side with that label goes in. A game that keeps looking at a stopped drive gets the disk taken out and the next side put in.
+- **Left out:** the second controller's microphone, and the interrupt that warns of memory left without refresh.
+- **Checked** with `tests/disk_system.mjs`, and by running 72 games for 90 seconds each with made-up button presses and looking at their pictures. All of them start and change sides, and nearly all reached play; none was played through.
 
 ## Supported cartridges
 

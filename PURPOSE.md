@@ -2,7 +2,7 @@
 
 ## Summary
 
-MULTI_EMU is a multi-system game emulator. It runs in a browser, works offline, and plays NES, Game Boy, Game Boy Color, Game Boy Advance and Super Nintendo games, with Nintendo 64 on trial. Every system plugs into one shared player, so save states, in-game saves, controller mapping, and visual and audio filters work the same way everywhere. Each system has to pass a defined list of test programs and games. No games or BIOS files are included.
+MULTI_EMU is a multi-system game emulator. It runs in a browser, works offline, and plays NES, Famicom Disk System, Game Boy, Game Boy Color, Game Boy Advance and Super Nintendo games, with Nintendo 64 on trial. Every system plugs into one shared player, so save states, in-game saves, controller mapping, and visual and audio filters work the same way everywhere. Each system has to pass a defined list of test programs and games. No games or BIOS files are included.
 
 It continues the work begun in NES_EMU, an earlier, unpublished NES emulator written in C, compiled to WebAssembly and run in a browser player.
 
@@ -11,6 +11,7 @@ It continues the work begun in NES_EMU, an earlier, unpublished NES emulator wri
 | System | Scope | Notes |
 |---|---|---|
 | NES | In scope | Started from the NES_EMU core. |
+| Famicom Disk System | In scope | Part of the NES core. Needs the drive's own BIOS, which the user supplies. |
 | Game Boy (GB) | In scope | The first new system, which proves that the shared player can host more than one console. |
 | Game Boy Color (GBC) | In scope | Extends GB. |
 | Game Boy Advance (GBA) | In scope | Has a BIOS: Nintendo's startup code is copyrighted and can't be included, so the core has its own replacement and games run without a BIOS file. Users can add their own copy to see the boot screen. There are three kinds of save memory, and each game's has to be detected. |

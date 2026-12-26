@@ -202,6 +202,18 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
     <!-- Shown for cartridges with unusual hardware, and for the Nintendo 64's Paks. -->
     <details data-tab="game" id="extras" open hidden>
       <summary>Cartridge extras</summary>
+      <div id="extras-disk">
+        <div class="row">
+          <label for="disk-side">In the drive</label>
+          <select id="disk-side"></select>
+        </div>
+        <div class="row">
+          <label><input id="disk-auto" type="checkbox"> Change sides by itself</label>
+        </div>
+        <p class="hint">Puts in the side a game asks for. If a game stays on its "set side B"
+          screen, choose the side here. Games save to their disk: that copy is kept in this
+          browser, and Export save gives it as a file. The original file isn't changed.</p>
+      </div>
       <div id="extras-tilt">
         <p id="tilt-note" class="hint"></p>
         <div class="row">

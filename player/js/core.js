@@ -259,6 +259,13 @@ export class Core {
   // the game's file says, 1 American or Japanese, 2 European.
   setRegion(which) { this.e.emu_set_region?.(which); }
 
+  // The Famicom Disk System's disks. Sides are numbered from 0 and -1 is an
+  // empty drive. With `on`, the side a game asks for goes in by itself.
+  diskSides() { return this.e.emu_disk_sides?.() ?? 0; }
+  diskSide() { return this.e.emu_disk_side(); }
+  setDisk(side) { this.e.emu_set_disk(side); }
+  setDiskAuto(on) { this.e.emu_set_disk_auto?.(on ? 1 : 0); }
+
   // What cheats.js needs of the game's memory, or null where the core has
   // no cheats: the RAM blocks to search, and reading, writing and patching.
   cheatMemory() {

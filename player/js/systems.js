@@ -7,6 +7,8 @@
 // `biosMulti`: the system keeps several files (chip firmware), each named by
 // the core when it accepts it; adding one of a kind replaces the old one.
 // `biosNoun` is what those files are called.
+// Where one core runs two systems, `needsBios` says for each whether it takes
+// a BIOS, and `like` names the one whose controls and settings it shares.
 
 // The consoles a Game Boy game can run on, as the core numbers them.
 export const GB_MODELS = ['Automatic', 'Game Boy', 'Game Boy Color', 'Game Boy Advance',
@@ -28,7 +30,14 @@ export function nesRegion(bytes, name, choice) {
 }
 
 export const SYSTEMS = [
-  { id: 'nes', name: 'NES', extensions: ['nes'], core: 'cores/nes.wasm' },
+  { id: 'nes', name: 'NES', extensions: ['nes'], core: 'cores/nes.wasm',
+    needsBios: false },
+  // The Famicom's disk drive, which starts every game with the program in its
+  // own BIOS: there is no built-in replacement.
+  { id: 'fds', name: 'Famicom Disk System', extensions: ['fds'], core: 'cores/nes.wasm',
+    needsBios: true, like: 'nes',
+    biosHint: 'The disk drive\'s own 8 KiB BIOS file, often called disksys.rom. Disk games ' +
+      'can\'t start without it; NES cartridges don\'t need it.' },
   // One core runs both: Color games (header byte 0x143, bit 7) on Color
   // hardware and others on the original, unless the user chose one console
   // for all (GB_MODELS). A monochrome picture has no colors to correct.
