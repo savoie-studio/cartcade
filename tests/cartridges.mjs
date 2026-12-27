@@ -695,4 +695,153 @@ const low = (c, n, at = 0x300) => Array.from({ length: n },
   frames(c, 6);
   assert.deepEqual(low(c, 4), [1, 1, 1, 3], 'a reset goes back to the first game');
 }
+// The boards of Japanese games. Every 8 KiB of program and 1 KiB of pictures
+// starts with its number, and the rest of the program chip is $FF, so a write
+// there isn't changed by a bus conflict. The program is in every bank and runs
+// from the last. An op is a write, a read, or one of these:
+//   ['picture', addr]  a byte of picture memory
+//   ['screens']        which nametables are the same: each gets its number,
+//                      then all are read
+function boardCart({ mapper, sub = 0, prg, chr, ram = 0, flags = 0, nes2 = true }, ops) {
+  const rom = new Uint8Array(16 + prg * 0x4000 + chr * 0x2000).fill(0xFF);
+  const code = [0x78, 0xD8];
+  let n = 0;
+  const write = (addr, value) => code.push(0xA9, value, 0x8D, addr & 255, addr >> 8);
+  const read = keep => addr => {
+    code.push(0xAD, addr & 255, addr >> 8);
+    if (keep) code.push(0x8D, n++, 3);
+  };
+  const point = addr => { write(0x2006, addr >> 8); write(0x2006, addr & 255); };
+  for (const [addr, value] of ops) {
+    if (addr === 'irq on') code.push(0x58);
+    else if (addr === 'wait') for (let i = 0; i < value; i++) code.push(0xEA);
+    else if (addr === 'picture') { point(value); read(false)(0x2007); read(true)(0x2007); }
+    else if (addr === 'screens') {
+      for (let i = 0; i < 4; i++) { point(0x2000 + i * 0x400); write(0x2007, i); }
+      for (let i = 0; i < 4; i++) {
+        point(0x2000 + i * 0x400);
+        read(false)(0x2007);
+        read(true)(0x2007);
+      }
+    } else if (value === undefined) read(true)(addr);
+    else write(addr, value);
+  }
+  code.push(0xE8, 0xD0, 0xFD, 0x4C, (0xE100 + code.length) & 255, (0xE100 + code.length) >> 8);
+  assert.ok(code.length < 0xE00, 'the program fits');
+  rom.set([0x4E, 0x45, 0x53, 0x1A, prg, chr, (mapper & 15) << 4 | flags,
+    (mapper & 0xF0) | (nes2 ? 8 : 0), nes2 ? sub << 4 : 0, 0, nes2 ? ram : 0,
+    nes2 && !chr ? 7 : 0, 0, 0, 0, 0]);
+  for (let bank = 0; bank < prg * 2; bank++) {
+    const at = 16 + bank * 0x2000;
+    rom[at] = bank;
+    rom.set(code, at + 0x100);
+    // the interrupt says it came, and goes back with interrupts off
+    rom.set([0xA9, 0x77, 0x8D, 0xF0, 3, 0x68, 0x09, 4, 0x48, 0x40], at + 0x1F00);
+    rom.set([0x00, 0xFF, 0x00, 0xE1, 0x00, 0xFF], at + 0x1FFA);
+  }
+  for (let bank = 0; bank < chr * 8; bank++) rom[16 + prg * 0x4000 + bank * 1024] = bank;
+  return rom;
+}
+const VERTICAL = [2, 3, 2, 3], HORIZONTAL = [1, 1, 3, 3], ONE = [3, 3, 3, 3];
+async function board(name, header, ops, want) {
+  const c = await boot('nes', boardCart(header, ops));
+  frames(c, 6);
+  assert.deepEqual(low(c, want.length), want, name);
+  repeats(c);
+  return c;
+}
+{
+  const F = 0x1010;                                   // an $FF in every bank
+  await board('mapper 87', { mapper: 87, prg: 2, chr: 4 },
+    [[0x6000, 1], ['picture', 0], [0x6000, 2], ['picture', 0x400], [0x6000], [0x8000]],
+    [16, 9, 0x60, 0]);
+  await board('mapper 152', { mapper: 152, prg: 8, chr: 16 },
+    [[0x8000 + F, 0x35], [0x8000], [0xC000], ['picture', 0], ['screens'],
+      // the bank's own number, 6, is there: only its bits get through
+      [0x8000, 0xFF], [0x8000]], [6, 14, 40, ...ONE, 0]);
+  await board('mapper 180', { mapper: 180, prg: 8, chr: 0 },
+    [[0x8000 + F, 5], [0x8000], [0xA000]], [0, 1]);
+  await board('mapper 184', { mapper: 184, prg: 2, chr: 4 },
+    [[0x6000, 0x23], ['picture', 0], ['picture', 0x1000]], [12, 24]);
+  await board('mapper 185', { mapper: 185, sub: 6, prg: 2, chr: 1 },
+    [[0x8000 + F, 2], ['picture', 0x400], [0x8000 + F, 1], ['picture', 0x455],
+      [0x8000 + F, 2], ['picture', 0xC00]], [1, 0x55, 3]);
+  await board('mapper 185, value not named', { mapper: 185, prg: 2, chr: 1, nes2: false },
+    [['picture', 0x455], ['picture', 0x400]], [0x55, 1]);
+  await board('mapper 93', { mapper: 93, prg: 8, chr: 0 },
+    [[0x8000 + F, 0x31], [0x8000], [0xC000], [0x2006, 0], [0x2006, 0x44], [0x2007, 9],
+      ['picture', 0x44], [0x8000 + F, 0x30], [0x2006, 0], [0x2006, 0x44], [0x2007, 8],
+      ['picture', 0x44], [0x8000 + F, 0x31], ['picture', 0x44]], [6, 14, 9, 0x44, 9]);
+  for (const [sub, ...screens] of [[1, ONE, ONE], [3, HORIZONTAL, VERTICAL]])
+    await board(`mapper 78 submapper ${sub}`, { mapper: 78, sub, prg: 8, chr: 16 },
+      [[0x8000 + F, 0x52], [0x8000], [0xC000], ['picture', 0], ['screens'],
+        [0x8000 + F, 0x5A], ['screens']], [4, 14, 40, ...screens[0], ...screens[1]]);
+  // Namco 3425: bit 5 of the two large picture banks picks the nametable.
+  await board('mapper 95', { mapper: 95, prg: 8, chr: 4 },
+    [[0x8000, 6], [0x8001, 5], [0x8000, 7], [0x8001, 4], [0x8000], [0xA000], [0xC000],
+      [0x8000, 0], [0x8001, 6], [0x8000, 1], [0x8001, 0x28], [0x8000, 2], [0x8001, 9],
+      ['picture', 0x400], ['picture', 0x800], ['picture', 0x1000], ['screens'],
+      [0x8000, 0], [0x8001, 0x26], ['screens']],
+    [5, 4, 14, 7, 8, 9, ...HORIZONTAL, ...ONE]);
+  await board('mapper 75', { mapper: 75, prg: 8, chr: 16 },
+    [[0x8000, 3], [0xA000, 5], [0xC000, 7], [0x8000], [0xA000], [0xC000], [0xE000],
+      [0xE000, 2], [0xF000, 3], [0x9000, 4], ['picture', 0], ['picture', 0x1000], ['screens'],
+      [0x9000, 3], ['picture', 0], ['picture', 0x1000], ['screens']],
+    [3, 5, 7, 15, 8, 76, ...VERTICAL, 72, 12, ...HORIZONTAL]);
+  // Sunsoft-3: the interrupt comes when the counter passes 0, and it stops.
+  const s3 = await board('mapper 67', { mapper: 67, prg: 8, chr: 16 },
+    [[0xF800, 3], [0x8000], [0xC000], [0x8800, 1], [0x9800, 5], [0xA800, 9], [0xB800, 63],
+      ['picture', 0], ['picture', 0x800], ['picture', 0x1000], ['picture', 0x1C00],
+      [0xE800, 0], ['screens'], [0xE800, 1], ['screens'], [0xE800, 2], ['screens'],
+      [0x3F0, 0], [0xD800, 0], [0xC800, 0x00], [0xC800, 0x80], ['irq on'], [0xD800, 0x10],
+      ['wait', 40], [0x3F0], ['wait', 40], [0x3F0]],
+    [6, 14, 2, 10, 18, 127, ...VERTICAL, ...HORIZONTAL, ...ONE, 0, 0x77]);
+  assert.equal(s3.e.emu_ram_count(), 1, 'no cartridge RAM is listed');
+  await board('mapper 210, Namco 175',
+    { mapper: 210, sub: 1, prg: 16, chr: 32, ram: 0x50, flags: 3 },
+    [[0xE000, 0xC9], [0xE800, 10], [0xF000, 11], [0x8000], [0xA000], [0xC000], [0xE000],
+      [0x8000, 200], [0xB800, 77], ['picture', 0], ['picture', 0x1C00], ['screens'],
+      [0x6000, 5], [0x6000], [0xC000, 1], [0x6000, 6], [0x6000], [0x6800], [0xC000, 0], [0x6000]],
+    [9, 10, 11, 31, 200, 77, ...VERTICAL, 0x60, 6, 6, 0x60]);
+  await board('mapper 210, Namco 340', { mapper: 210, sub: 2, prg: 16, chr: 32 },
+    [[0xE000, 0x49], [0x8000], ['screens'], [0xE000, 0xC9], ['screens'], [0xE000, 0x09],
+      ['screens'], [0xC000, 1], [0x6000, 6], [0x6000]],
+    [9, ...VERTICAL, ...HORIZONTAL, ...ONE, 0x60]);
+  // The VRC2 and VRC4: each board wires the chip's two register pins its own
+  // way. `at` gives the addresses of a register's four places.
+  for (const [mapper, sub, ...at] of [[23, 1, 0, 1, 2, 3], [23, 2, 0, 4, 8, 12],
+    [23, 3, 0, 1, 2, 3], [25, 1, 0, 2, 1, 3], [25, 2, 0, 8, 4, 12], [25, 3, 0, 2, 1, 3],
+    [23, 0, 0, 1, 2, 3], [23, 0, 0, 4, 8, 12], [25, 0, 0, 2, 1, 3], [25, 0, 0, 8, 4, 12]]) {
+    const vrc2 = sub === 3, name = `mapper ${mapper} submapper ${sub}`;
+    const ops = [[0x8000, 9], [0xA000, 10], [0x8000], [0xA000], [0xC000], [0xE000],
+      [0xB000 + at[0], 5], [0xB000 + at[1], 1], [0xB000 + at[2], 7], [0xB000 + at[3], 2],
+      [0xE000 + at[2], 3], [0xE000 + at[3], 4],
+      ['picture', 0], ['picture', 0x400], ['picture', 0x1C00],
+      [0x9000, 0], ['screens'], [0x9000, 1], ['screens'], [0x9000, 2], ['screens']];
+    const want = [9, 10, 30, 31, 0x15, 0x27, 0x43, ...VERTICAL, ...HORIZONTAL,
+      ...(vrc2 ? VERTICAL : ONE)];
+    if (vrc2) {
+      ops.push([0x6000, 1], [0x6000], [0x6000, 0], [0x6000], [0x9000 + at[2], 2], [0x8000]);
+      want.push(0x61, 0x60, 9);
+    } else {
+      ops.push([0x9000 + at[2], 2], [0x8000], [0xC000]);
+      want.push(30, 9);
+      if (sub) {                                      // 2 KiB of RAM, turned on by bit 0
+        ops.push([0x6000, 5], [0x6000], [0x9000 + at[2], 1], [0x6000, 6], [0x6800], [0x7000]);
+        want.push(0x60, 6, 0x70);
+      }
+      // the interrupt, counting CPU cycles
+      ops.push([0x3F0, 0], [0xF000 + at[0], 0], [0xF000 + at[1], 14], [0xF000 + at[2], 6],
+        ['irq on'], ['wait', 60], [0x3F0]);
+      want.push(0x77);
+    }
+    await board(name, { mapper, sub, prg: 16, chr: 32, ram: sub && !vrc2 ? 5 : 0, nes2: !!sub },
+      ops, want);
+  }
+  // Namco 163 without cartridge RAM
+  await board('mapper 19 without RAM', { mapper: 19, sub: 3, prg: 8, chr: 16 },
+    [[0xF800, 0x40], [0x6000, 5], [0x6000], [0xE000, 3], [0x8000]], [0x60, 3]);
+  await assert.rejects(boot('nes', boardCart({ mapper: 210, prg: 8, chr: 16, nes2: false }, [])),
+    /NES 2.0 header/);
+}
 console.log('cartridge chips, Super Game Boy and mid-line pictures: PASS');

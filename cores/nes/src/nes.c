@@ -124,6 +124,19 @@ static u8 m228_ram[4];
    CHR banks (vrc4_chr, also used by 253); the IRQ uses the VRC6 IRQ state. */
 static u16 vrc4_chr[8];
 static u8 m389_regs[3], mmc3_a001, m529_prg;
+/* Boards of Japanese games that share the variables above. board_sub is the
+   NES 2.0 submapper, where it tells two boards apart (95 for Namco's 3425,
+   which runs as 206). prg_ram_mask: the RAM's size less 1, or 0 for none.
+   Both are fixed at load.
+   chr_off: the board has cut off the CHR chip (185, 93). For a 185 whose
+   header doesn't say which value turns it on, the $2007 reads until it is on.
+   vrc4_ctrl: the VRC4's $9002, or the VRC2's one-bit memory at $6000.
+   s3_*: the Sunsoft-3's (67) counter, and its control register with bit 0 set
+   when the next $C800 write is the low half. */
+static u8 board_sub;
+static u16 prg_ram_mask = 0x1fff;
+static u8 chr_off, vrc4_ctrl, s3_ctrl;
+static u16 s3_counter;
 /* X24C01 serial EEPROM (159): data, I2C line levels, transfer mode, bit
  * count (rising SCL edges in the current byte), shift register, address,
  * output bit, master ACK and the mode to enter after the ACK clock. */
@@ -1204,6 +1217,8 @@ static u16 mirror_vram(u16 addr) {
             r = rambo_regs[q >> 1];
         return (u16)((r & 0x80) ? 0x400 : 0) | (a & 0x3ff);
     }
+    if (board_sub == 95) /* Namco 3425: bit 5 of the 2 KiB CHR banks */
+        return (u16)((mmc3_regs[(a >> 11) & 1] & 0x20) << 5) | (a & 0x3ff);
     if (mirror_mode == 4) return a;
     if (mirror_mode == 2) return a & 0x3ff;
     if (mirror_mode == 3) return (a & 0x3ff) | 0x400;
@@ -1258,7 +1273,7 @@ static void ppu_vram_write(u16 addr, u8 val) {
             if (bank >= 0xe0 && !disable) vram[((bank & 1) << 10) | (addr & 0x3ff)] = val;
         } else if (is_chr_ram) {
             u32 o = chr_offset(addr);
-            if (!(mapper_id == 168 && rc168_protect && o >= 0x8000)) chr_ram[o] = val;
+            if (!chr_off && !(mapper_id == 168 && rc168_protect && o >= 0x8000)) chr_ram[o] = val;
         } else if (mmc3_variant == 119 || mapper_id == 253) {
             u32 o = chr_offset(addr);
             if (o & 0x80000000u) chr_ram[o & 0x1fff] = val;
@@ -1404,6 +1419,7 @@ static u8 ppu_read_register(u8 reg) {
                 ppu_data_buf_pending = ppu_vram_read(v - 0x1000);
                 ppu_data_buf_delay = 4;
             }
+            if (chr_off && mapper_id == 185 && !board_sub) chr_off--;
             ppu_data_step();
             mmc3_manual_addr(v);
             mmc1_ppu_addr(v);
@@ -1625,11 +1641,11 @@ static u32 chr_offset(u16 addr) {
             bank = (bank & 127) | ((u32)(m47_block >> 2) << 7);
         else if (mmc3_variant == 12)
             bank |= (u32)((m12_outer >> ((addr & 0x1000) ? 4 : 0)) & 1) << 8;
-    } else if (mapper_id == 529) { /* T-230 */
+    } else if (mapper_id == 529 || mapper_id == 23 || mapper_id == 25) { /* T-230, VRC2, VRC4 */
         bank = vrc4_chr[slot];
-    } else if (mapper_id == 18) { /* Jaleco SS88006 */
+    } else if (mapper_id == 18 || mapper_id == 210) { /* Jaleco SS88006, Namco 175 and 340 */
         bank = ss_chr[slot];
-    } else if (mapper_id == 68) { /* Sunsoft-4 */
+    } else if (mapper_id == 68 || mapper_id == 67) { /* Sunsoft-4 and 3 */
         bank = (u32)s4_chr[slot >> 1] * 2 + (slot & 1);
     } else if (mapper_id == 156) { /* Daou */
         bank = m156_chr[slot];
@@ -1671,8 +1687,9 @@ static u32 chr_offset(u16 addr) {
             bank = mmc3_regs[slot - 2] & 0x3f;
     } else if (mapper_id == 168) { /* Racermate */
         bank = slot < 4 ? slot : (u32)(chr_bank & 15) * 4 + (slot & 3);
-    } else if (mapper_id == 34 && mapper34_nina) {
-        bank = (u32)(mmc3_regs[slot >> 2] & 15) * 4 + (slot & 3);
+    } else if ((mapper_id == 34 && mapper34_nina) || mapper_id == 75 || mapper_id == 184) {
+        /* NINA-001, VRC1, Sunsoft-1: two 4 KiB banks */
+        bank = (u32)(mmc3_regs[slot >> 2] & 31) * 4 + (slot & 3);
     } else if (mapper_id == 9 || mapper_id == 10) { /* MMC2, MMC4 */
         u8 half = (addr >> 12) & 1;
         bank = (u32)mmc2_chr[half * 2 + mmc2_latch[half]] * 4 + (slot & 3);
@@ -1699,6 +1716,7 @@ static u8 chr_read(u16 addr) {
            disable = (n163_prg[1] >> ((addr & 0x1000) ? 7 : 6)) & 1;
         if (bank >= 0xe0 && !disable) return vram[((bank & 1) << 10) | (addr & 0x3ff)];
     }
+    if (chr_off) return (u8)addr; /* nothing answers: the address's low byte stays on the lines */
     u32 o = chr_offset(addr);
     u8 result = is_chr_ram ? chr_ram[o] : (o & 0x80000000u) ? chr_ram[o & 0x1fff] : chr_rom[o];
     /* protected battery RAM: open bus */
@@ -1928,6 +1946,7 @@ static u8 chr_peek_render(u16 addr) {
            disable = (n163_prg[1] >> ((addr & 0x1000) ? 7 : 6)) & 1;
         if (bank >= 0xe0 && !disable) return vram[((bank & 1) << 10) | (addr & 0x3ff)];
     }
+    if (chr_off) return (u8)addr;
     u32 o = chr_offset(addr);
     if (mapper_id == 168 && rc168_protect && o >= 0x8000) return 0;
     return is_chr_ram ? chr_ram[o] : (o & 0x80000000u) ? chr_ram[o & 0x1fff] : chr_rom[o];
@@ -2205,6 +2224,13 @@ static void ppu_tick(u32 cycles) {
 /* ------------------------------------------------------------------ */
 /* CPU memory map                                                     */
 /* ------------------------------------------------------------------ */
+/* Whether cartridge RAM is at an address of $6000-$7FFF. The VRC4 has its 2 KiB
+ * in the first half, when it is turned on; more is on a circuit of its own. */
+static u8 prg_ram_here(u16 addr) {
+    if (prg_ram_mask == 0x7ff && (mapper_id == 23 || mapper_id == 25))
+        return addr < 0x7000 && (vrc4_ctrl & 1);
+    return prg_ram_mask != 0;
+}
 /* Where in the ROM the byte at an address of $8000-$FFFF is. */
 static u32 prg_offset(u16 addr) {
     u32 offset, n8 = prg_banks * 2, slot = (addr - 0x8000) >> 13, bank = 0;
@@ -2278,10 +2304,13 @@ static u32 prg_offset(u16 addr) {
                 bank = addr < 0xc000 ? b : 7;
             offset = ((8 + bank) % prg_banks) * 0x4000 + (addr & 0x3fff);
         }
-    } else if (mapper_id == 253) { /* Waixing */
-        bank = slot < 2 ? m253_prg[slot] : n8 - 4 + slot;
+    } else if (mapper_id == 253 || mapper_id == 23 || mapper_id == 25) { /* Waixing, VRC2, VRC4 */
+        if (slot & 1)
+            bank = slot == 1 ? m253_prg[1] : n8 - 1;
+        else /* bit 1 of the VRC4's $9002 swaps these two */
+            bank = (slot == 0) == !(vrc4_ctrl & 2) ? m253_prg[0] : n8 - 2;
         offset = (bank % n8) * 0x2000 + (addr & 0x1fff);
-    } else if (mapper_id == 85) { /* VRC7 */
+    } else if (mapper_id == 85 || mapper_id == 75) { /* VRC7, VRC1 */
         bank = slot == 3 ? n8 - 1 : (vrc7_prg[slot] & 0x3f);
         offset = (bank % n8) * 0x2000 + (addr & 0x1fff);
     } else if (mapper_id == 19) { /* Namco 163 */
@@ -2327,7 +2356,7 @@ static u32 prg_offset(u16 addr) {
         else
             bank = outer * 2 + ((addr >> 14) & 1u); /* NROM-256 */
         offset = (bank % prg_banks) * 0x4000 + (addr & 0x3fff);
-    } else if (mapper_id == 18) { /* Jaleco SS88006 */
+    } else if (mapper_id == 18 || mapper_id == 210) { /* Jaleco SS88006, Namco 175 and 340 */
         bank = slot == 3 ? n8 - 1 : ss_prg[slot];
         offset = (bank % n8) * 0x2000 + (addr & 0x1fff);
     } else if (mapper_id == 529) { /* T-230 */
@@ -2353,7 +2382,10 @@ static u32 prg_offset(u16 addr) {
         || mapper_id == 79 || mapper_id == 148 || mapper_id == 234 || mapper_id == 144
         || mapper_id == 173)
         offset = (((u32)prg_bank * 2u) % prg_banks) * 0x4000 + (addr - 0x8000);
-    else if (mapper_id == 2 || mapper_id == 71 || mapper_id == 168 || mapper_id == 16)
+    else if (mapper_id == 180) /* UNROM the other way round: the first bank is fixed */
+        offset = (addr < 0xc000 ? 0 : (u32)prg_bank % prg_banks) * 0x4000 + (addr & 0x3fff);
+    else if (mapper_id == 2 || mapper_id == 71 || mapper_id == 168 || mapper_id == 16
+             || mapper_id == 67 || mapper_id == 78 || mapper_id == 93 || mapper_id == 152)
         offset = (addr < 0xc000 ? ((u32)prg_bank % prg_banks) : prg_banks - 1) * 0x4000
             + (addr & 0x3fff);
     else
@@ -2566,6 +2598,32 @@ static void vrc4_write(u16 addr, u8 val) {
             mapper_irq = 0;
             vrc6_irq_control = (u8)((vrc6_irq_control & ~2) | ((vrc6_irq_control & 1) << 1));
         }
+    }
+}
+/* The VRC2 and VRC4. Boards join different address lines to the chip's two
+ * register pins, so an address is first turned into the VRC4e's. */
+static void vrc24_write(u16 addr, u8 val) {
+    u16 pin0, pin1, reg = addr & 0xf000;
+    u8 vrc2 = board_sub == 3, sub;
+    if (mapper_id == 23) {
+        pin0 = board_sub == 2 ? 4 : board_sub ? 1 : 5;    /* not named: both of its boards' */
+        pin1 = board_sub == 2 ? 8 : board_sub ? 2 : 10;
+    } else {
+        pin0 = board_sub == 2 ? 8 : board_sub ? 2 : 10;
+        pin1 = board_sub == 2 ? 4 : board_sub ? 1 : 5;
+    }
+    sub = (u8)(((addr & pin0) ? 1 : 0) | ((addr & pin1) ? 2 : 0));
+    if (reg == 0x8000)
+        m253_prg[0] = val & 0x1f;
+    else if (reg == 0xa000)
+        m253_prg[1] = val & 0x1f;
+    else if (reg == 0x9000 && vrc2)
+        set_mirror((val & 1) ? 0 : 1);
+    else if (reg == 0x9000 && sub >= 2) {
+        if (sub == 2) vrc4_ctrl = val & 3;
+    } else if (!(reg == 0xf000 && vrc2)) { /* the VRC2 has no interrupt */
+        if (vrc2 && (sub & 1)) val &= 15;
+        vrc4_write((u16)(reg | sub << 2), val);
     }
 }
 /* A CPU write to $8000-$FFFF, where most boards have their registers. */
@@ -2835,6 +2893,71 @@ static void mapper_write(u16 addr, u8 val) {
                 mapper_irq = 0;
             }
         }
+    } else if (mapper_id == 23 || mapper_id == 25) { /* VRC2, VRC4 */
+        vrc24_write(addr, val);
+    } else if (mapper_id == 67) { /* Sunsoft-3 */
+        u8 i = (u8)((addr >> 12) & 7);
+        if (!(addr & 0x800))
+            mapper_irq = 0; /* these addresses only end the interrupt */
+        else if (i < 4) {
+            if (s4_chr[i] != val) raster_flush_prefix();
+            s4_chr[i] = val;
+        } else if (i == 4) {
+            s3_counter = (s3_ctrl & 1) ? (u16)((s3_counter & 0xff00) | val)
+                : (u16)((s3_counter & 0x00ff) | (val << 8));
+            s3_ctrl ^= 1;
+        } else if (i == 5)
+            s3_ctrl = val & 0x10;
+        else if (i == 6)
+            set_mirror((u8)((val & 3) == 0 ? 1 : (val & 3) == 1 ? 0 : (val & 3)));
+        else
+            prg_bank = val & 15;
+    } else if (mapper_id == 75) { /* VRC1 */
+        u8 i = (u8)((addr >> 12) & 7);
+        if (i == 0 || i == 2 || i == 4)
+            vrc7_prg[i >> 1] = val & 15;
+        else if (i == 1) {
+            raster_flush_prefix();
+            set_mirror((val & 1) ? 0 : 1);
+            mmc3_regs[0] = (u8)((mmc3_regs[0] & 15) | ((val & 2) << 3));
+            mmc3_regs[1] = (u8)((mmc3_regs[1] & 15) | ((val & 4) << 2));
+        } else if (i >= 6) {
+            raster_flush_prefix();
+            mmc3_regs[i - 6] = (u8)((mmc3_regs[i - 6] & 16) | (val & 15));
+        }
+    } else if (mapper_id == 78) { /* Holy Diver, Cosmo Carrier */
+        prg_bank = val & 7;
+        set_chr_bank(val >> 4);
+        set_mirror(board_sub == 1 ? ((val & 8) ? 3 : 2) : (val & 8) >> 3);
+    } else if (mapper_id == 93) { /* Sunsoft-2 on the 3R board */
+        prg_bank = (val >> 4) & 7;
+        if (chr_off != !(val & 1)) raster_flush_prefix();
+        chr_off = !(val & 1);
+    } else if (mapper_id == 152) { /* Bandai, one screen */
+        prg_bank = (val >> 4) & 7;
+        set_chr_bank(val & 15);
+        set_mirror((val & 0x80) ? 3 : 2);
+    } else if (mapper_id == 180) { /* UNROM the other way round */
+        prg_bank = val & 7;
+    } else if (mapper_id == 185) { /* CNROM with a lock on the CHR chip */
+        if (board_sub && chr_off != ((val & 3) != board_sub - 4)) {
+            raster_flush_prefix();
+            chr_off = (val & 3) != board_sub - 4;
+        }
+    } else if (mapper_id == 210) { /* Namco 175 and 340 */
+        u8 i = (u8)((addr >> 11) & 15);
+        if (i < 8) {
+            if (ss_chr[i] != val) raster_flush_prefix();
+            ss_chr[i] = val;
+        } else if (i == 8 && board_sub == 1)
+            ss_ram = (val & 1) ? 3 : 0; /* as the SS88006 has it: readable, writable */
+        else if (i >= 12 && i < 15) {
+            ss_prg[i - 12] = val & 0x3f;
+            if (i == 12 && board_sub == 2) {
+                u8 m = val >> 6;
+                set_mirror(m == 0 ? 2 : m == 1 ? 1 : m == 2 ? 3 : 0);
+            }
+        }
     } else if (mapper_id == 34) { /* BNROM, NINA-001 */
         if (!mapper34_nina) prg_bank = val; /* BNROM; NINA-001 registers are at $7FFD-$7FFF */
     } else if ((mapper_id == 24 || mapper_id == 26)) { /* VRC6 */
@@ -3018,7 +3141,12 @@ static void mapper_cpu_tick(void) {
                 low--;
             ss_counter = (u16)((ss_counter & ~mask) | low);
         }
-    if ((mapper_id == 24 || mapper_id == 26 || mapper_id == 529 || mapper_id == 253)
+    if (mapper_id == 67 && (s3_ctrl & 0x10) && !s3_counter--) {
+        mapper_irq = 1;
+        s3_ctrl &= 1; /* it stops there */
+    }
+    if ((mapper_id == 24 || mapper_id == 26 || mapper_id == 529 || mapper_id == 253
+         || mapper_id == 23 || mapper_id == 25)
         && (vrc6_irq_control & 2))
         while (cycles--) {
             u8 clock = (vrc6_irq_control & 4) != 0;
@@ -3188,6 +3316,11 @@ static u8 cpu_read_value(u16 addr) {
         return 0;
     }
     if (addr >= 0x6000 && addr <= 0x7FFF) {
+        if (!prg_ram_here(addr)) {
+            /* Some games check that the VRC2's bit holds what they wrote. */
+            u8 bit = (mapper_id == 23 || mapper_id == 25) && board_sub == 3 && addr < 0x7000;
+            return bit ? (u8)((cpu_data_bus & 0xfe) | (vrc4_ctrl & 1)) : cpu_data_bus;
+        }
         if (mapper_id == 19) return n163_save[addr & 0x1fff];
         if (mapper_id == 76 || mapper_id == 64 || mapper_id == 206 || mmc3_variant == 47
             || mmc3_variant == 37)
@@ -3215,11 +3348,11 @@ static u8 cpu_read_value(u16 addr) {
                 : mmc5_ram[off];
         }
         if ((mapper_id == 24 || mapper_id == 26) && !(vrc6_b003 & 0x80)) return 0;
-        if (mapper_id == 18 && !(ss_ram & 1)) return cpu_data_bus;
+        if ((mapper_id == 18 || mapper_id == 210) && !(ss_ram & 1)) return cpu_data_bus;
         if (mapper_id == 68 && !(s4_prg & 0x10)) return cpu_data_bus;
         if (mapper_id == 1 && mmc1_ram_disabled()) return cpu_data_bus;
         if (mapper_id == 1 && mmc1_ram_mode) return mmc1_banked_ram[mmc1_ram_offset(addr)];
-        return prg_ram[addr - 0x6000];
+        return prg_ram[addr & prg_ram_mask];
     }
     if (addr >= 0x8000) {
         u32 mo = mapper_id == 5 ? mmc5_ram_offset(addr) : 0;
@@ -3424,6 +3557,21 @@ static void cpu_write_mapped(u16 addr, u8 val) {
                 mmc3_regs[addr - 0x7ffe] = val & 15;
             }
         }
+        if (mapper_id == 87) { /* Jaleco, Konami: the bank's two bits are swapped */
+            set_chr_bank((u8)((val & 1) << 1 | (val >> 1 & 1)));
+            return;
+        }
+        if (mapper_id == 184) { /* Sunsoft-1: the second bank is always one of the upper four */
+            raster_flush_prefix();
+            mmc3_regs[0] = val & 7;
+            mmc3_regs[1] = (val >> 4 & 3) | 4;
+            return;
+        }
+        if (!prg_ram_here(addr)) {
+            if ((mapper_id == 23 || mapper_id == 25) && board_sub == 3 && addr < 0x7000)
+                vrc4_ctrl = val & 1;
+            return;
+        }
         if (mapper_id == 85 && !(vrc7_ctrl & 0x80)) return;
         if (mapper_id == 19) {
             if ((n163_control & 0xf0) == 0x40 && !(n163_control & (1 << ((addr - 0x6000) >> 11))))
@@ -3440,7 +3588,8 @@ static void cpu_write_mapped(u16 addr, u8 val) {
         if (mapper_id == 5 && (mmc5_prot1 != 2 || mmc5_prot2 != 1)) return;
         if (mapper_id == 69 && ((fme_regs[8] & 0xc0) != 0xc0)) return;
         if ((mapper_id == 24 || mapper_id == 26) && !(vrc6_b003 & 0x80)) return;
-        if (mapper_id == 18 && ss_ram != 3) return; /* chip enable and write enable */
+        /* chip enable and write enable */
+        if ((mapper_id == 18 || mapper_id == 210) && ss_ram != 3) return;
         if (mapper_id == 68 && !(s4_prg & 0x10)) return;
         if (mapper_id == 1 && mmc1_ram_disabled()) return;
         if (mapper_id == 1 && mmc1_ram_mode) {
@@ -3452,7 +3601,7 @@ static void cpu_write_mapped(u16 addr, u8 val) {
             if (!((mmc5_ram_config == 1 || mmc5_ram_config == 3) && off >= 0x8000))
                 mmc5_ram[off] = val;
         } else
-            prg_ram[addr - 0x6000] = val;
+            prg_ram[addr & prg_ram_mask] = val;
         return;
     }
     if (addr >= 0x8000) {
@@ -4587,6 +4736,10 @@ EXPORT void nes_init(void) {
     if (mapper_id == 156) mirror_mode = 2; /* one-screen until $C014 */
     m105_state = 0;
     m105_counter = 0;
+    if (mapper_id == 152 || (mapper_id == 78 && board_sub == 1)) mirror_mode = 2;
+    chr_off = mapper_id != 185 ? 0 : board_sub ? board_sub != 4 : 2;
+    vrc4_ctrl = s3_ctrl = 0;
+    s3_counter = 0;
     m173_p = m173_r = m173_s = m173_inv = m173_inc = m173_out = 0;
     m253_prg[0] = m253_prg[1] = 0;
     m253_vlock = 0;
@@ -4757,7 +4910,7 @@ EXPORT u32 nes_get_prgram_size(void) {
         : mmc6_mode ? 0x400
         : mapper_id == 5 ? (mmc5_save_size ? mmc5_save_size : 0x10000)
         : mapper_id == 1 && mmc1_ram_mode == 2 ? 0x8000
-        : 0x2000;
+        : prg_ram_mask + 1u;
 }
 EXPORT void nes_set_input(u8 val) { controller_state = val; }
 /* Bit 8 attaches a standard pad; D0..7 carry A,B,Select,Start,U,D,L,R. */
@@ -4856,6 +5009,56 @@ static u32 nes_load_disk(u32 len) {
     return 0;
 }
 
+/* What the boards of Japanese games may have: 16 KiB program and 8 KiB picture
+ * banks at most (0: picture RAM instead), and a bit for each submapper that is
+ * known. Those without bit 0 come in kinds that only an NES 2.0 header names. */
+typedef struct {
+    u8 mapper, prg, chr, subs;
+} BoardLimits;
+static const BoardLimits board_limits[] = {
+    { 23, 16, 64, 0x0f },  /* VRC4f, VRC4e, VRC2b */
+    { 25, 16, 64, 0x0f },  /* VRC4b, VRC4d, VRC2c */
+    { 67, 16, 16, 0x01 },  /* Sunsoft-3 */
+    { 75, 8, 16, 0x01 },   /* VRC1 */
+    { 78, 8, 16, 0x0a },   /* Cosmo Carrier, Holy Diver */
+    { 87, 2, 4, 0x01 },
+    { 93, 8, 0, 0x01 },    /* Sunsoft-2 on the 3R board */
+    { 95, 8, 4, 0x01 },    /* Namco 3425 */
+    { 152, 8, 16, 0x01 },
+    { 180, 8, 0, 0x01 },
+    { 184, 2, 4, 0x01 },   /* Sunsoft-1 */
+    { 185, 2, 1, 0xf1 },   /* the value that turns the CHR chip on, plus 4 */
+    { 210, 32, 32, 0x06 }, /* Namco 175 and 340 */
+};
+static const BoardLimits *find_board(void) {
+    for (u32 i = 0; i < sizeof board_limits / sizeof board_limits[0]; i++)
+        if (board_limits[i].mapper == mapper_id) return &board_limits[i];
+    return 0;
+}
+/* Checks one of those boards against the header and sets it up. Returns 0, or
+ * nes_load_rom's number for why not. */
+static u32 load_board(const BoardLimits *board, u8 nes2, u8 submapper) {
+    u8 battery = (rom_input[6] & 2) != 0, plain = nes2 ? rom_input[10] & 15 : 0,
+       kept = nes2 ? rom_input[10] >> 4 : 0, size = plain | kept;
+    u8 has_ram = mapper_id == 23 || mapper_id == 25 || (mapper_id == 210 && submapper == 1);
+    if (rom_input[4] > board->prg || rom_input[5] > board->chr || (rom_input[6] & 8)
+        || !rom_input[5] != !board->chr || (nes2 && rom_input[11] != (board->chr ? 0 : 7)))
+        return 7;
+    if ((plain && kept) || size > 7 || (nes2 && battery != (kept != 0))
+        || (!has_ram && (size || battery)))
+        return 7;
+    prg_ram_mask = size ? (u16)((64u << size) - 1) : 0;
+    if (has_ram && !nes2) prg_ram_mask = 0x1fff;
+    board_sub = submapper;
+    bus_conflict = mapper_id == 78 || mapper_id == 93 || mapper_id == 152 || mapper_id == 180
+        || mapper_id == 185;
+    if (mapper_id == 95) { /* a Namco 108 board that also picks the nametables */
+        mapper_id = 206;
+        board_sub = 95;
+    }
+    return 0;
+}
+
 /* Reads the header and starts the game. Returns 0, or a number for why not:
    a board or memory layout that isn't supported is refused rather than run
    wrong. */
@@ -4875,9 +5078,11 @@ EXPORT u32 nes_load_rom(u32 len) {
     mapper_id = (u16)((rom_input[6] >> 4) | (diskdude ? 0 : (rom_input[7] & 0xf0))
                       | (nes2 ? (rom_input[8] & 15) << 8 : 0));
     u8 submapper = nes2 ? (rom_input[8] >> 4) : 0;
+    const BoardLimits *board = find_board();
+    if (board && !(board->subs >> submapper & 1)) return submapper ? 3 : 16;
     nes_apply_region();
     mmc6_mode = (mapper_id == 4 && nes2 && submapper == 1);
-    if (submapper
+    if (submapper && !board
         && !(mmc6_mode || (mapper_id == 19 && submapper == 3) || (mapper_id == 85 && submapper == 2)
             || ((mapper_id == 2 || mapper_id == 3 || mapper_id == 7 || mapper_id == 11)
                 && submapper <= 2)
@@ -4889,7 +5094,8 @@ EXPORT u32 nes_load_rom(u32 len) {
     bus_conflict = (mapper_id == 66
         || (submapper == 2
             && (mapper_id == 2 || mapper_id == 3 || mapper_id == 7 || mapper_id == 11)));
-    if (mapper_id != 0 && mapper_id != 1 && mapper_id != 2 && mapper_id != 3 && mapper_id != 4
+    if (!board && mapper_id != 0 && mapper_id != 1 && mapper_id != 2 && mapper_id != 3
+        && mapper_id != 4
         && mapper_id != 5 && mapper_id != 7 && mapper_id != 9 && mapper_id != 10 && mapper_id != 11
         && (mapper_id != 24 && mapper_id != 26) && mapper_id != 66 && mapper_id != 69
         && mapper_id != 71 && mapper_id != 76 && mapper_id != 64 && mapper_id != 19
@@ -4907,6 +5113,12 @@ EXPORT u32 nes_load_rom(u32 len) {
     mmc1_serom = mapper_id == 1 && submapper == 5;
     mapper34_nina = 0;
     chr_ram_1k = 8;
+    board_sub = 0;
+    prg_ram_mask = 0x1fff;
+    if (board) {
+        u32 refused = load_board(board, nes2, submapper);
+        if (refused) return refused;
+    }
     if (mmc1_serom && rom_input[4] != 2) return 9;
     if (mapper_id == 118) {
         /* TxSROM: an MMC3 whose CHR registers also select nametables. */
@@ -5138,11 +5350,12 @@ EXPORT u32 nes_load_rom(u32 len) {
     if (mapper_id == 64 && ((rom_input[6] & 0x0a) || (nes2 && (rom_input[10] || rom_input[11]))))
         return 13;
     if (mapper_id == 64 && (!chr_banks || chr_banks > 32 || prg_banks > 16)) return 7;
-    /* Only explicit common battery N163 geometry; chip RAM always extra. */
+    /* Only 8 KiB with a battery, or no RAM at all; the chip's own is extra. */
     if (mapper_id == 19
-        && (!nes2 || submapper != 3 || !(rom_input[6] & 2) || rom_input[10] != 0x70 || rom_input[11]
-            || (rom_input[6] & 8)))
+        && (!nes2 || submapper != 3 || rom_input[10] != ((rom_input[6] & 2) ? 0x70 : 0)
+            || rom_input[11] || (rom_input[6] & 8)))
         return 14;
+    if (mapper_id == 19 && !(rom_input[6] & 2)) prg_ram_mask = 0;
     if (mapper_id == 19 && (!chr_banks || chr_banks > 32 || prg_banks > 32)) return 7;
     /* Explicit VRC7a 8K battery or volatile PRG RAM, 8K volatile CHR RAM
        or CHR ROM only; do not silently accept other save geometries. */
@@ -5190,7 +5403,7 @@ EXPORT u32 nes_load_rom(u32 len) {
                       : (rom_input[6] & 1);
     board_counts = mapper_id == 105 || mapper_id == 18 || mapper_id == 24 || mapper_id == 26
                    || mapper_id == 529 || mapper_id == 253 || mapper_id == 16 || mapper_id == 168
-                   || mapper_id == 69;
+                   || mapper_id == 69 || mapper_id == 67 || mapper_id == 23 || mapper_id == 25;
     rom_len = len;
     nes_init();
     return 0;
@@ -5204,6 +5417,7 @@ EXPORT u32 nes_get_mapper(void) {
             ? mmc3_variant
         : fcg_board ? fcg_board
         : fcg_eeprom == 1 ? 159
+        : board_sub == 95 ? 95
         : mapper_id;
 }
 EXPORT u8 nes_get_mapper_irq(void) { return mapper_irq; }

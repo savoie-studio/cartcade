@@ -1364,6 +1364,8 @@ async function menuChecks(send) {
 async function touchChecks(send) {
   const results = [];
   const tools = `
+    // Waits for something to happen, however busy the computer is.
+    const until = async test => { for (let i = 0; i < 100 && !test(); i++) await sleep(50); };
     const down = () => [...document.querySelectorAll('.tp-button.on')].map(e =>
       e.dataset.button).sort().join() + '|' + (document.querySelector('.tp-dpad').dataset.on ?? '');
     const middle = q => {
@@ -1389,11 +1391,15 @@ async function touchChecks(send) {
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   try {
     await check('a touch brings the buttons of the running system', async () => {
-      await page(`$('mute').checked || $('mute').click(); $('test-system').click();
+      await page(`$('mute').checked || $('mute').click(); 
+        const before = $('now-playing').textContent;
+        $('test-system').click();
+        await until(() => $('now-playing').textContent !== before);
         await sleep(600); return true;`);
       await touch('touchStart', [195, 200]);
       await touch('touchEnd');
-      return page(`await sleep(200);
+      return page(`await until(() => document.querySelector('.tp-dpad'));
+        await sleep(200);
         const names = [...document.querySelectorAll('.tp-button')].map(e => e.dataset.button);
         const box = q => document.querySelector(q).getBoundingClientRect();
         return names.sort().join() === 'A,B,L,R,SELECT,START,X,Y' && $('panel').hidden &&
@@ -1421,7 +1427,9 @@ async function touchChecks(send) {
       });
     await check('sideways the buttons lie over the sides of the picture', async () => {
       await size(844, 390);
-      return page(`await sleep(400);
+      return page(`await until(() => $('stage').getBoundingClientRect().width === innerWidth &&
+          innerWidth > innerHeight);
+        await sleep(400);
         const s = $('stage').getBoundingClientRect();
         return s.width === innerWidth && s.height === innerHeight &&
           [...document.querySelectorAll('.tp-button, .tp-dpad')].every(e => {

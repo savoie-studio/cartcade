@@ -52,7 +52,7 @@ Nothing else in `src/` changed.
 
 ## Supported cartridges
 
-From BUILD 6.23: mappers 0, 1, 2, 3, 4 (including MMC6), 5, 7, 9, 10, 11, 19, 24, 26, 64, 66, 69, 71, 76 and 85. A plain iNES header can't say how much RAM an MMC5 board has, so all 64 KiB of it is saved.
+From BUILD 6.23: mappers 0, 1, 2, 3, 4 (including MMC6), 5, 7, 9, 10, 11, 19, 24, 26, 64, 66, 69, 71, 76 and 85. The Namco 163 (19) also runs without cartridge RAM, for Final Lap. A plain iNES header can't say how much RAM an MMC5 board has, so all 64 KiB of it is saved.
 
 Added in MULTI_EMU, chosen by how many games need them:
 
@@ -88,6 +88,18 @@ Added in MULTI_EMU, chosen by how many games need them:
 | Waixing VRC4e clone | 253 | Two 8 KiB PRG banks at $8000/$A000, 9-bit 1 KiB CHR banks on A2/A3, mirroring at $9000, and the VRC IRQ. CHR registers holding 4 or 5 select 2 KiB of CHR RAM unless locked ($88 written to the first CHR register; $C8 unlocks). 8 KiB battery PRG RAM. |
 | PAL-ZZ (Super Mario Bros. + Tetris + Nintendo World Cup) | 37 | MMC3 with a register at $6000–$7FFF, written as on 47. Bit 2 picks a 128 KiB half of PRG and CHR; within it, PRG is held to the first 64 KiB, or the second when bits 0 and 1 are both set, except that with bit 2 alone the MMC3 picks. Reset clears it, back to the menu. No PRG RAM. |
 | NES-QJ (Super Spike V'Ball + Nintendo World Cup) | 47 | MMC3 with a register at $6000–$7FFF (written only while $A001 enables writes) choosing one of two 128 KiB PRG + 128 KiB CHR blocks. No PRG RAM. |
+| VRC2, VRC4 (Konami) | 23, 25, submappers 0–3 | Two 8 KiB PRG banks and eight 1 KiB CHR banks, each CHR number written in two halves; mirroring; on the VRC4 also PRG swapping, 2 KiB of WRAM turned on at $9002, and the VRC interrupt. The boards differ in which address lines reach the chip's two register pins: the submapper names it, and a header without one gets both of the mapper's wirings. The VRC2 has a one-bit memory at $6000 that some games check. |
+| Sunsoft-3 | 67 | Four 2 KiB CHR banks, a 16 KiB PRG bank with the last fixed, mirroring, and a 16-bit counter that counts CPU cycles down, raises an IRQ after 0 and stops. |
+| VRC1 (Konami) | 75 | Three 8 KiB PRG banks, two 4 KiB CHR banks whose top bits are at $9000 with the mirroring. |
+| Holy Diver, Uchuusen: Cosmo Carrier | 78, submappers 3 and 1 | One register: 16 KiB PRG, 8 KiB CHR and one mirroring bit, which picks horizontal or vertical on the first and one of two single screens on the second. Bus conflicts. |
+| Jaleco and Konami boards with a register at $6000 | 87 | An 8 KiB CHR bank whose two bits are swapped. |
+| Sunsoft-2 on the 3R board | 93 | A 16 KiB PRG bank, and a bit that cuts off the CHR RAM. Bus conflicts. |
+| Namco 3425 | 95 | Runs as 206, with bit 5 of the two 2 KiB CHR banks picking the nametables. |
+| Bandai, one screen | 152 | 16 KiB PRG, 8 KiB CHR and a single-screen bit in one register. Bus conflicts. |
+| UNROM the other way round | 180 | The first 16 KiB is fixed and the bank at $C000 changes. Bus conflicts. |
+| Sunsoft-1 | 184 | Two 4 KiB CHR banks set by a write to $6000–$7FFF; the second is one of the upper four. |
+| CNROM with a lock | 185, submappers 0 and 4–7 | The CHR chip answers only after the right value is written; until then the address's low byte is read. Submappers 4–7 say which value. Without one, the chip comes on after two $2007 reads. Bus conflicts. |
+| Namco 175 and 340 | 210, submappers 1 and 2 | Namco 163 banks without its sound or interrupt. The 175 has fixed mirroring and optional RAM turned on at $C000; the 340 sets mirroring at $E000. |
 | BNROM / NINA-001 | 34, submappers 0–2 | Submapper 0 is BNROM when CHR is 8 KiB or less, otherwise NINA-001. NINA-001 writes to $7FFD–$7FFF also reach PRG RAM. |
 
 
@@ -103,7 +115,7 @@ Run everything with `tests/run_all.sh`.
 
 | Check | Result |
 |---|---|
-| Save-state coverage (`tests/nes_state_coverage.py`) | All 290 variables saved or excluded on purpose |
+| Save-state coverage (`tests/nes_state_coverage.py`) | All variables saved or excluded on purpose |
 | Core contract on 8 synthetic cartridges (NROM, UxROM, MMC1, MMC3, MMC5, VRC6, VRC7, Namco 163) | All pass, including continuing identically after a state is loaded into a new instance |
 | Timing (`tests/nes_timing.mjs`): V-Blank flag and NMI races, the sound frame counter, length-counter races, CLI and SEI, empty addresses, sprite memory while drawing, a cycle-counting interrupt, a bank changed while a line is drawn | All pass |
 | Public test programs (`tests/nes_test_roms.mjs`, [nes-test-roms](https://github.com/christopherpow/nes-test-roms), not part of this project) | 177 of the 181 that give a verdict pass, among them every CPU, interrupt, V-Blank, sprite, DMA and sound program, those for the European console included. The others are for other MMC3 revisions (3, one of them the MMC6's, which passes when its header says MMC6) and one console's startup colors (1) |
@@ -111,6 +123,7 @@ Run everything with `tests/run_all.sh`.
 | Before version 1.0: identical to 6.23 on real games (`nes_equivalence.mjs`, run by hand) | 1,200 frames identical on 65 games: up to 4 for each mapper and submapper 6.23 supports, after the new boards were added. |
 | A run over 1,111 games (`tests/game_smoke.mjs`) | All load. |
 | Core contract on one real game per new board, on every game of most boards as each was added | All pass, save states included |
+| Test cartridges for the rarer boards (`tests/cartridges.mjs`): banks, mirroring, RAM, locks and interrupts, among them every wiring of the VRC2 and VRC4 | All pass |
 | Serial EEPROM (`tests/nes_eeprom.mjs`, original test cartridge with an X24C01) | Writes, page wrap, and random, next-byte and sequential reads all work. The EEPROM survives a save state (loaded into a fresh instance) and a power cycle. |
 
 NES 2.0 boards not added: mapper 408 (*Konami Collector's Series: Arcade Advanced*) is a VT02 "OneBus" plug-and-play system with an enhanced PPU, effectively a different console. *Dragon Ball Z: Gekitou Tenkaichi Budoukai* (529) is a conversion of a Datach barcode-reader game. Its menu works, but it asks for barcode cards, and the reader isn't emulated.

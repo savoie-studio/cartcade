@@ -50,7 +50,8 @@ static EmuInfo info = {
     X(ss_reload) X(ss_counter) X(s4_chr) X(s4_nt) X(s4_ctrl) X(s4_prg) X(m12_outer) X(m41_outer) \
     X(m46_regs) X(rambo_tls) X(m156_chr) X(m156_prg) X(m105_state) X(m105_counter) X(m173_p) \
     X(m173_r) X(m173_s) X(m173_inv) X(m173_inc) X(m173_out) X(m253_prg) X(m253_vlock) \
-    X(m47_block) X(mmc6_mode) X(mmc1_ram_mode) X(mmc5_ram_config) X(mmc5_save_size) \
+    X(m47_block) X(chr_off) X(vrc4_ctrl) X(s3_counter) X(s3_ctrl) X(mmc6_mode) \
+    X(mmc1_ram_mode) X(mmc5_ram_config) X(mmc5_save_size) \
     /* mappers */ \
     X(mirror_mode) X(chr_bank) X(prg_bank) \
     X(mmc1_shift) X(mmc1_control) X(mmc1_chr0) X(mmc1_chr1) X(mmc1_prg) X(mmc1_a12) \
@@ -123,6 +124,7 @@ static EmuInfo info = {
 /* Not saved, and why (read by tests/nes_state_coverage.py):
  *   rom_input                 the ROM itself; the state records its hash.
  *   prg_rom chr_rom           pointers into the ROM, fixed at load
+ *   board_sub prg_ram_mask    what the header says of the board, fixed at load
  *   vrc7_sound                saved separately in the OPLL chunk
  *   vrc7_tuned                worked out from the VRC7's registers
  *   framebuffer audio_buf
@@ -169,8 +171,8 @@ static EmuInfo info = {
  *   board_counts left_blank spr_kept
  *                             worked out from the rest, at the latest when a
  *                             frame starts
- * NES_STATE_EXCLUDED: rom_input prg_rom chr_rom vrc7_sound vrc7_tuned framebuffer
- *   audio_buf bus_flat_memory chan_vol
+ * NES_STATE_EXCLUDED: rom_input prg_rom chr_rom board_sub prg_ram_mask
+ *   vrc7_sound vrc7_tuned framebuffer audio_buf bus_flat_memory chan_vol
  *   loaded rom_hash normal_speed save_size pending_input video_ptr audio_stereo
  *   device pointer_x pointer_y pointer_buttons wanted four_score four_pads
  *   gun_on gun_trigger gun_x gun_y paddle_on paddle_turn paddle_fire
@@ -299,6 +301,9 @@ static s32 load_error(u32 rc) {
     case 15:
         return emu_fail(
             EMU_ERR_ROM, "This VRC7 game needs an NES 2.0 header with its exact RAM layout.");
+    case 16:
+        return emu_fail(EMU_ERR_ROM,
+            "This game's board comes in several kinds; an NES 2.0 header naming it is needed.");
     case 17:
         return emu_fail(EMU_ERR_ROM,
             "This Bandai board's save memory isn't recognized; an NES 2.0 header giving its EEPROM "
@@ -680,10 +685,12 @@ static u8 *cart_ram(u32 *size) {
     *size = 0x2000;
     if (mapper_id == 20) { *size = sizeof mmc1_banked_ram; return mmc1_banked_ram; }
     if (fcg_eeprom || mapper_id == 168) { *size = 0; return 0; }
+    if (!prg_ram_mask) { *size = 0; return 0; }
     if (mapper_id == 19) return n163_save;
     if (mapper_id == 5) { *size = sizeof mmc5_ram; return mmc5_ram; }
     if (mapper_id == 1 && mmc1_ram_mode) { *size = sizeof mmc1_banked_ram; return mmc1_banked_ram; }
     if (mmc6_mode) *size = 0x400;
+    if (prg_ram_mask < 0x1FFF) *size = prg_ram_mask + 1;
     return prg_ram;
 }
 
