@@ -10,7 +10,7 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **auto** The player in a real browser: loading, saves, states, keys, backup, cheats, extras.
 - **auto** `link.mjs`: two Game Boys or Advances on a link cable exchange every number at every speed and in every mode, with the same result each time.
 - **auto** `printer.mjs`: a made-up game prints on the Game Boy Printer, and every answer and dot is right.
-- **by hand** The Game Boy Printer in real games: a photo from the Game Boy Camera, a Pokédex page in Pokémon Yellow and in Crystal, and Super Mario Bros. Deluxe's calendar. The Trading Card Game, the one known to pack its data, not yet.
+- **by hand** The Game Boy Printer in real games: a photo from the Game Boy Camera, a Pokédex page in Pokémon Yellow and in Crystal, Super Mario Bros. Deluxe's calendar, a card from the Pokémon Trading Card Game, which packs its data, and a photo from Link's Awakening DX's album.
 - **by hand** The link cable in real games: a trade and a whole battle, with Pokémon changed and knocked out, in Pokémon Red and Blue (one Pokémon each), Gold and Silver, and Ruby and Sapphire (the trade at 200% overclock too); a trade between two Emeralds; Tetris (Mario and Luigi); and a two-player race in Mario Kart: Super Circuit. In the battles both consoles showed the same hits and health.
 - **auto** `audio.mjs`: the sound sent to the sound card holds no invalid or missing sample, at six pairs of rates.
 - **auto** `overclock_rules.mjs`: with the CPU overclock on, code that DMA copies is in place before the CPU jumps to it (Game Boy Advance), and a game's first 10 seconds go exactly as at normal speed (NES, Super Nintendo).
