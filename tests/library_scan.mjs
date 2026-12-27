@@ -20,6 +20,7 @@ const zip = async files => new Uint8Array(await (await writeZip(Object.entries(f
   .map(([name, content]) => ({ name, bytes: new Uint8Array(Buffer.from(content)) }))))
   .arrayBuffer());
 const nes = new Uint8Array(0x6010); nes.set([0x4E, 0x45, 0x53, 0x1A]);
+const pm = new Uint8Array(0x4000); pm.set([0x4D, 0x4E], 0x2100);
 const gba = new Uint8Array(0x200); gba[0xB2] = 0x96;
 const n64 = (...first) => { const b = new Uint8Array(0x8000); b.set(first); return b; };
 const file = (path, bytes) => new File([bytes], path.split('/').pop());
@@ -36,6 +37,7 @@ const files = [
   ['Lib/n64/Damaged.z64', new Uint8Array(0x8000)],
   ['Lib/vb/Red (USA).vb', new Uint8Array(0x8000)],
   ['Lib/vb/Cut off.vb', new Uint8Array(0x7FFF)],
+  ['Lib/pm/Mini (USA).min', pm], ['Lib/pm/Damaged.min', new Uint8Array(0x4000)],
   ['Lib/gw/Ball.zip', await zip({ 'ac-01': new Uint8Array(1856), 'ball.svg': new Uint8Array(40) })],
   ['Lib/gw/Not this one.zip', await zip({ 'new.bin': new Uint8Array(9000),
     'new.svg': new Uint8Array(40) })],
@@ -58,7 +60,8 @@ const got = games.map(g => `${g.path} ${g.kind}`).join('\n');
 const want = [
   'gba/Advance (USA).gba gba', 'gw/Ball.zip gw', 'gbc/Both (Europe) (GB Compatible).gbc gbc',
   'nes/Hero (USA).nes nes', 'n64/Little (USA).n64 n64',
-  'gb/Only Color (USA).gb gbc', 'gb/Pocket (Japan).gb gb', 'vb/Red (USA).vb vb',
+  'pm/Mini (USA).min pm', 'gb/Only Color (USA).gb gbc', 'gb/Pocket (Japan).gb gb',
+  'vb/Red (USA).vb vb',
   'snes/Super (USA).sfc snes',
   'n64/Swapped (USA).v64 n64', 'n64/Three (USA).z64 n64', 'zips/Zipped (USA).nes.zip nes',
 ].join('\n');

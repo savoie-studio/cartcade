@@ -273,6 +273,21 @@ game_and_watch() {
   done
 }
 
+# Pokémon Mini.
+pokemon_mini() {
+  echo "== Pokémon Mini: save-state coverage"
+  python3 tests/pm_state_coverage.py
+  echo
+  echo "== Pokémon Mini: test cartridge, core contract and cheats"
+  node tests/pm_synthetic_rom.mjs
+  node tests/pm_synthetic_rom.mjs --rom "$ROMS/synthetic.min"
+  node tests/pm_synthetic_rom.mjs --bios "$ROMS/made.bios"
+  node tests/core_contract.mjs player/cores/pm.wasm "$ROMS/synthetic.min" | tail -1
+  node tests/core_contract.mjs player/cores/pm.wasm "$ROMS/synthetic.min" \
+    --bios "$ROMS/made.bios" | tail -1
+  node tests/cheats.mjs player/cores/pm.wasm "$ROMS/synthetic.min" | tail -n +2
+}
+
 # Builds rearranged copies of the cores to load earlier states in.
 old_states() {
   echo "== Save states from earlier versions and in changed cores"
@@ -295,7 +310,7 @@ start() {
 
 ALL=(sound test_system nes_contract browser nes_programs game_boy game_boy_advance
   super_nintendo nintendo_64 virtual_boy
-  game_and_watch old_states)
+  game_and_watch pokemon_mini old_states)
 for group in "${ALL[@]}"; do start "$group"; done
 
 # Every group finishes and shows its output, in the order above.

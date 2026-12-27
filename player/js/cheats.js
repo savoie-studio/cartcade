@@ -185,9 +185,9 @@ function parseN64(text) {
 
 // ---- all systems ----
 
-// These two never had a cheat device: only plain addresses.
+// These never had a cheat device: only plain addresses.
 const WORD_PARSERS = { nes: parseNes, gb: parseGb, snes: parseSnes, vb: () => null,
-  gw: () => null };
+  gw: () => null, pm: () => null };
 const EXAMPLES = {
   nes: 'SXIOPO (Game Genie), 00075A09 (Action Replay) or 075A:09',
   gb: '00A-17B-C49 (Game Genie), 010238CD (GameShark) or C0A0:09',
@@ -195,6 +195,7 @@ const EXAMPLES = {
   n64: '8033B21E 0008 (GameShark) or 8033B21E:08',
   vb: '05001234:09 (an address in memory and a value)',
   gw: '0012:09 (an address in memory and a digit)',
+  pm: '1234:09 (an address in memory and a value)',
   gba: '82003228 0063 (CodeBreaker), or lines of two 8-digit numbers (GameShark, Action Replay)',
 };
 export const exampleCodes = system => EXAMPLES[system] ?? '';
@@ -491,7 +492,7 @@ function parseGba(text, format) {
 }
 
 // Reads a cheat's text for a system ('nes', 'gb',
-// 'gba', 'snes', 'n64', 'vb', 'gw'). Returns
+// 'gba', 'snes', 'n64', 'vb', 'gw', 'pm'). Returns
 // { format, program }; throws, naming the part it can't read.
 export function parseCodes(system, text, format = 'auto') {
   if (!text.trim()) throw new Error('Enter a code.');

@@ -65,6 +65,16 @@ export const CORE_INFO = {
       "Cartridge"
     ]
   },
+  "cores/pm.wasm": {
+    "system_id": "pm",
+    "core_version": "1.0.0",
+    "bios": 1,
+    "buttons": 2879,
+    "ports": 1,
+    "channels": [
+      "Speaker"
+    ]
+  },
   "cores/snes.wasm": {
     "system_id": "snes",
     "core_version": "1.0.0",

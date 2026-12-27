@@ -12,6 +12,7 @@ import { samples } from './state_samples.mjs';
 import { buildRom as nintendo64 } from './n64_synthetic_rom.mjs';
 import { buildRom as virtualBoy } from './vb_synthetic_rom.mjs';
 import { buildRom as gameAndWatch } from './gw_synthetic_rom.mjs';
+import { buildRom as pokemonMini } from './pm_synthetic_rom.mjs';
 import { writeZip } from '../player/js/backup.js';
 import { buildRom as pakCheck } from './n64_gbpak.mjs';
 import { makeBios, makeDisk } from './made_disk.mjs';
@@ -56,6 +57,7 @@ const GW_ART = Buffer.from(await zipped({ 'default.lay': '<mamelayout version="2
   '<view name="Unit Only"><element ref="Case"><bounds x="0" y="0" width="80" height="40"/>' +
   '</element><screen index="0" blend="multiply"><bounds x="20" y="10" width="40" height="20"/>' +
   '</screen></view></mamelayout>' })).toString('base64');
+const PM_GAME = Buffer.from(pokemonMini()).toString('base64');
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
   '.wasm': 'application/wasm' };
@@ -725,6 +727,33 @@ async function dropChecks(send) {
         got.bare.join() === '0,0,0,true' && got.art === 'Artwork on: art.zip.' &&
         got.unit === '0,204,0 0,0,0 0,204,0'))
         throw new Error(JSON.stringify(got));
+      return true;`);
+    await check('a Pokémon Mini game: its buttons, their names, and its clock', `
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob('${PM_GAME}'), c => c.charCodeAt(0))],
+        'made up.min'));
+      const kept = WebAssembly.instantiate; let e;
+      WebAssembly.instantiate = async (...x) => {
+        const r = await kept.apply(WebAssembly, x);
+        e = (r.instance || r).exports;
+        return r;
+      };
+      $('stage').dispatchEvent(new DragEvent('drop',
+        { dataTransfer: dt, bubbles: true, cancelable: true }));
+      await sleep(1500);
+      WebAssembly.instantiate = kept;
+      const byte = at => new Uint8Array(e.memory.buffer)[e.emu_ram_find(at)];
+      const got = { loaded: $('status').textContent, rows: $('mapping').rows.length,
+        names: ['Shake', 'Power'].every(n => $('mapping').textContent.includes(n)) };
+      for (const code of ['KeyX', 'KeyC', 'KeyQ']) {
+        key(window, code); await sleep(150);
+        key(window, code, 'keyup'); await sleep(100);
+      }
+      got.pressed = [0x1910, 0x1911, 0x1912, 0x1918].map(byte).join();
+      got.rumble = !$('extras-rumble').hidden;
+      $('close-game').click(); await sleep(300);
+      if (!(got.loaded.startsWith('Pokémon Mini: made up') && got.rows === 9 && got.names &&
+        got.pressed === '1,0,1,1' && got.rumble)) throw new Error(JSON.stringify(got));
       return true;`);
     await check('a Nintendo 64 game: its controls and stick, its paks, saves, states and cheats', `
       const rom = Uint8Array.from(atob('${Buffer.from(nintendo64()).toString('base64')}'),

@@ -156,7 +156,8 @@ for (const s of all) {
     run(core, 60);
     const later = core.saveState();
     if (s.counts) {
-      const ram = [...values(now, s.core).keys()].find(k => /(wram|ewram|^N64  ram)$/.test(k));
+      const ram = [...values(now, s.core).keys()]
+        .find(k => /(wram|ewram|^N64  ram|^PM   ram)$/.test(k));
       assert.notEqual(values(later, s.core).get(ram), values(now, s.core).get(ram),
         `${f}: the game goes on`);
     }

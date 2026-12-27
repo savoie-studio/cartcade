@@ -1198,9 +1198,9 @@ function applyScreen() {
   video.integerScale = settings.integerScale && !drawing;
   video.lcdColors = lcd && box.checked ? lcd : null;
   video.trim = wired && settings.trimEdges;
-  // The Virtual Boy's lights are as quick as they come, and the Game & Watch
-  // core does its own slow screen.
-  video.ghosting = handheld && id !== 'vb' && !drawing && settings.ghosting;
+  // The Virtual Boy's lights are as quick as they come, and the cores of the
+  // Game & Watch and the Pokémon Mini do their own slow screens.
+  video.ghosting = handheld && !['vb', 'gw', 'pm'].includes(id) && settings.ghosting;
   video.cable = wired && settings.tvCable !== 'off' ? { kind: settings.tvCable, system: id } : null;
   renderPreset('tv');
   renderPreset('handheld');
@@ -1213,7 +1213,7 @@ function applyScreen() {
 function chooseScreen() {
   const { id } = session.system;
   session.lcd = session.lcdFor();
-  session.handheld = id === 'gba' || id === 'vb' || id === 'gw' ||
+  session.handheld = ['gba', 'vb', 'gw', 'pm'].includes(id) ||
     (id === 'gb' && (settings.gbModel !== 4 || !!session.lcd));
 }
 
@@ -2674,7 +2674,7 @@ const lib = { folders: [], files: new Map(), kind: 'all', shown: 0, list: [], pa
   pick: null };
 const LIB_PAGE = 300;
 const KIND_SHORT = { nes: 'NES', gb: 'GB', gbc: 'GBC', gba: 'GBA', snes: 'SNES', n64: 'N64',
-  vb: 'VB', gw: 'G&W' };
+  vb: 'VB', gw: 'G&W', pm: 'MINI' };
 const canPickFolder = typeof window.showDirectoryPicker === 'function';
 $('lib-add').hidden = !canPickFolder;
 $('lib-add-label').hidden = canPickFolder;

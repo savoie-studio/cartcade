@@ -53,6 +53,13 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **by hand** 28 games, all the released ones and five finished or unfinished ones that never came out, run for one to two and a half minutes with scripted buttons, and pass the core contract. 17 of them also at 150% and 200% overclock.
 - **not checked** Against a real console: drawing times, waits for memory, and the times of floats and bit strings are estimates.
 
+## Pokémon Mini
+
+- **`tests/pm_synthetic_rom.mjs`** A test cartridge of our own, without a BIOS and with a small made-up one: 26 sums, jumps and calls, the save memory, a timer, interrupts, all buttons, shaking, the motor, the clock, the picture and its grays, pitch, overclock, saves, save states, sleeping and switching off.
+- **`tests/pm_state_coverage.py`** Everything that can change is in save states.
+- **by hand** All eleven games started and played for a minute and a half, four times with different scripted buttons, with and without the console's own BIOS, and switched off and on again.
+- **not checked** Against a real console, and infrared.
+
 ## Game & Watch
 
 - **`tests/gw_synthetic_rom.mjs`** Test programs of our own for the SM5A, SM510 and SM511: 15 sums, skips and calls each, the buttons, the second's tick, the screen, pitch and tunes, and save states.

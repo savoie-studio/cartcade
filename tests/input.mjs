@@ -106,6 +106,15 @@ input.keys.clear();
   check(buttonLabel('START', 'gw') === 'Game A' && buttonLabel('START', 'gb') === 'Start',
     'its own names for buttons');
 }
+// Pokémon Mini: C is on the right shoulder and the left face button, and
+// shaking on the left shoulder.
+{
+  const mini = pressed => { pads = [pad(pressed)]; return names(input.poll('pm', 1)[0]); };
+  const got = [mini([1, 5]), mini([2]), mini([4])];
+  check(got.join() === 'A+R,R,L', 'C and shaking', got);
+  pads = [];
+  check(buttonLabel('R', 'pm') === 'C' && buttonLabel('SELECT', 'pm') === 'Power', 'their names');
+}
 // All the way round, the stick reaches far enough and points the right way.
 for (let i = 0; i < 360; i++) {
   const a = i * Math.PI / 180, s = stickValue(Math.max(0, Math.sin(a)), Math.max(0, -Math.sin(a)),

@@ -111,6 +111,10 @@ fails('vb', 'SXIOPO', /isn't a code/);
 assert.deepEqual(ops('gw', '0012:09').map(x => [x.addr, x.size, x.value]), [[0x12, 1, 9]]);
 assert.equal(holdCode('gw', 0x12, 1, 9), '0012:09');
 
+// And the Pokémon Mini.
+assert.deepEqual(ops('pm', '1234:0A').map(x => [x.addr, x.size, x.value]), [[0x1234, 1, 10]]);
+assert.equal(holdCode('pm', 0x1234, 1, 10), '1234:0A');
+
 // ---- cheat files ----
 {
   const list = [
@@ -291,7 +295,7 @@ for (let k = 0; k + 1 < args.length; k += 2) {
   // had happened.
   const plain = await instance(), patched = await instance(), pm = patched.cheatMemory();
   const at = { nes: 0xFFF0, gb: 0x3FF0, gba: 0x08000200, snes: 0x00FFB0, n64: 0xB0006000,
-    vb: 0x07003000, gw: 0x1FF0 }[system];
+    vb: 0x07003000, gw: 0x1FF0, pm: 0x3000 }[system];
   assert.ok(pm.patchRom(at, 0x5A, -1), 'ROM patch refused');
   assert.ok(pm.patchRom(at, 0x5B, -1), 'second ROM patch refused');
   const state = patched.saveState();
@@ -301,7 +305,7 @@ for (let k = 0; k + 1 < args.length; k += 2) {
   assert.deepEqual(Buffer.from(patched.saveState()), Buffer.from(plain.saveState()),
     'the game ran differently after a patch was undone');
   assert.equal(pm.patchRom(system === 'gba' ? 0x02000000 : system === 'snes' ? 0x7E0000
-    : system === 'n64' ? 0x80000000 : system === 'vb' ? 0x05000000 : system === 'gw' ? 0
+    : system === 'n64' ? 0x80000000 : system === 'vb' ? 0x05000000 : system === 'gw' || system === 'pm' ? 0
     : 0xC000 & (system === 'nes' ? 0 : 0xFFFF), 1, -1), 0);
   console.log(`PASS  ${system} ${basename(args[k + 1])}: ${blocks.length} RAM blocks, ROM patches`);
 }

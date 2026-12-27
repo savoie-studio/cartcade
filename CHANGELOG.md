@@ -2,6 +2,7 @@
 
 ## Next
 
+- Pokémon Mini: all eleven games play, with sound, saves, the clock, rumble, save states and cheats. No BIOS file is needed. C is R, shaking the console is L, and the power button, which some games are ended with, is Select. The grays the games make by blinking are steady. Two consoles can't be connected by infrared.
 - Game & Watch: 56 units play, from Ball to Mario the Juggler, with sound, save states and cheats. With an artwork ZIP they show the printed background behind the black figures, their shadows, or the whole unit with its buttons moving. Games for two hands use both sides of the controller, and the Micro Vs. games take a second one.
 - Virtual Boy: all its games play, with both D-pads, sound, saves, save states and cheats. Choose under System how to see them: flat, with red and cyan glasses, or side by side with or without crossing your eyes, and in red as on the console, white, green or amber.
 - Famicom Disk System: disk games (.fds) play, with the drive's extra sound channel and saving to disk. They need the drive's own BIOS file, added in Settings under System, BIOS. A game gets the disk side it asks for by itself, and you can change sides by hand in the Disk panel or the big menu.

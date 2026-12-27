@@ -28,7 +28,9 @@ const VB_LABELS = { UP: 'Left pad up', DOWN: 'Left pad down', LEFT: 'Left pad le
 const GW_LABELS = { UP: 'Up (left hand)', DOWN: 'Down (left hand)', A: 'Action, or right button',
   B: 'Action, or down (right hand)', X: 'Up (right hand)', CUP: 'Up (right hand)',
   CDOWN: 'Down (right hand)', START: 'Game A', SELECT: 'Game B', L: 'Time', R: 'Alarm' };
-const OWN_LABELS = { n64: N64_LABELS, vb: VB_LABELS, gw: GW_LABELS };
+// Shaking the Pokémon Mini is a button here.
+const PM_LABELS = { R: 'C', L: 'Shake', SELECT: 'Power' };
+const OWN_LABELS = { n64: N64_LABELS, vb: VB_LABELS, gw: GW_LABELS, pm: PM_LABELS };
 export function buttonLabel(name, systemId) {
   const own = OWN_LABELS[systemId] ?? {};
   return own[name] ?? BUTTON_LABELS[name];
@@ -90,10 +92,15 @@ const VB_GAMEPAD = { ...DEFAULT_GAMEPAD, X: [], Y: [],
 // On a Game & Watch only up and down of these are used.
 const GW_KEYBOARD = { ...DEFAULT_KEYBOARD, CUP: ['key:KeyI'], CDOWN: ['key:KeyK'] };
 const GW_GAMEPAD = { ...DEFAULT_GAMEPAD, CUP: ['axis:3:-'], CDOWN: ['axis:3:+'] };
+// The Pokémon Mini's C is on its right shoulder.
+const PM_KEYBOARD = { ...DEFAULT_KEYBOARD, R: ['key:KeyW', 'key:KeyC'] };
+const PM_GAMEPAD = { ...DEFAULT_GAMEPAD, X: [], Y: [], L: ['btn:4', 'btn:6', 'btn:3'],
+  R: ['btn:5', 'btn:7', 'btn:2'] };
 const OWN_DEFAULTS = {
   n64: [N64_KEYBOARD, N64_GAMEPAD],
   vb: [{ ...DEFAULT_KEYBOARD, ...VB_RIGHT_KEYS }, VB_GAMEPAD],
   gw: [GW_KEYBOARD, GW_GAMEPAD],
+  pm: [PM_KEYBOARD, PM_GAMEPAD],
 };
 
 export function padKey(pad) { return 'pad:' + pad.id; }

@@ -358,6 +358,7 @@ button.danger { border-color: #7a3434; color: var(--error); }
 .kind-snes { color: #ffd27a; }
 .kind-n64 { color: #7fd8c8; }
 .kind-gw { color: #d8c8a0; }
+.kind-pm { color: #a8e0a0; }
 .lib-drop { margin: 0; white-space: nowrap; }
 @media (max-width: 700px) { .lib-drop { display: none; } }
 #device2-box { margin-top: 14px; }

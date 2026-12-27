@@ -85,6 +85,10 @@ export const SYSTEMS = [
   // Always a ZIP (see rom.js): the chip's program and drawings of its screen.
   // The printed background and case come from an artwork ZIP (gw.js).
   { id: 'gw', name: 'Game & Watch', extensions: [], core: 'cores/gw.wasm' },
+  // Runs without a BIOS file, as pm_bios.c stands in for it.
+  { id: 'pm', name: 'Pokémon Mini', extensions: ['min'], core: 'cores/pm.wasm',
+    biosHint: 'Optional. The console\'s own 4 KiB BIOS file, often called bios.min. Games ' +
+      'start and play the same without it.' },
   // Its optional BIOS is any file starting with "TBIO": it exists so the
   // player's BIOS handling can be checked.
   { id: 'test', name: 'Test system', extensions: ['test'], core: 'cores/test.wasm',
