@@ -844,4 +844,20 @@ async function board(name, header, ops, want) {
   await assert.rejects(boot('nes', boardCart({ mapper: 210, prg: 8, chr: 16, nes2: false }, [])),
     /NES 2.0 header/);
 }
+// An 8 KiB program, whose size the header gives as a power of two, plays as if
+// it were stored twice.
+{
+  const plain = boardCart({ mapper: 0, prg: 1, chr: 1 }, [[0x8000], [0xA000], ['picture', 0x400]]);
+  plain.copyWithin(16, 16 + 0x2000, 16 + 0x4000);
+  const small = new Uint8Array(plain.length - 0x2000);
+  small.set(plain.subarray(0, 16));
+  small.set(plain.subarray(16 + 0x2000), 16);
+  small[4] = 0x34;
+  small[9] = 0x0F;
+  const c = await boot('nes', small);
+  frames(c, 6);
+  assert.deepEqual(low(c, 3), [1, 1, 1], 'an 8 KiB program');
+  repeats(c);
+  await assert.rejects(boot('nes', small.subarray(0, 16 + 0x2000)), /shorter/);
+}
 console.log('cartridge chips, Super Game Boy and mid-line pictures: PASS');

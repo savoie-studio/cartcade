@@ -5059,6 +5059,19 @@ static u32 load_board(const BoardLimits *board, u8 nes2, u8 submapper) {
     return 0;
 }
 
+/* An 8 KiB program chip appears twice in each 16 KiB, as on the cartridge. An
+ * NES 2.0 header names that size as a power of two, with $34 and $0F. Stores
+ * the program twice, as a plain 16 KiB game, and returns the new length. */
+static u32 double_small_program(u32 len) {
+    const u32 pictures = 16 + 0x2000;
+    if (len < pictures || len + 0x2000 > ROM_CAPACITY) return len;
+    for (u32 i = len; i-- > pictures;) rom_input[i + 0x2000] = rom_input[i];
+    for (u32 i = 0; i < 0x2000; i++) rom_input[pictures + i] = rom_input[16 + i];
+    rom_input[4] = 1;
+    rom_input[9] = 0;
+    return len + 0x2000;
+}
+
 /* Reads the header and starts the game. Returns 0, or a number for why not:
    a board or memory layout that isn't supported is refused rather than run
    wrong. */
@@ -5068,6 +5081,9 @@ EXPORT u32 nes_load_rom(u32 len) {
     if (rom_input[0] != 'N' || rom_input[1] != 'E' || rom_input[2] != 'S' || rom_input[3] != 0x1a)
         return 2;
     u8 nes2 = (rom_input[7] & 12) == 8;
+    if (nes2 && rom_input[9] == 0x0f && rom_input[4] == 0x34 && !(rom_input[6] & 0xf4)
+        && rom_input[7] == 8 && !rom_input[8])
+        len = double_small_program(len);
     if (nes2 && rom_input[9] != 0) return 3; /* extended ROM sizes not yet supported */
     if (rom_input[6] & 4) return 4;          /* trainer not supported */
     /* Old dumping tools left "DiskDude!" in the header, so its byte 7 means

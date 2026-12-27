@@ -105,6 +105,8 @@ Added in MULTI_EMU, chosen by how many games need them:
 
 **Serial EEPROM saves (mapper 159 with the battery bit).** A 128-byte X24C01. The EEPROM is the game save, and it starts blank ($FF). The game drives the I²C lines through $800D (bit 5 = SCL, bit 6 = SDA, bit 7 = release SDA) and reads SDA in bit 4 of $6000–$7FFF. The chip takes a single byte (7-bit address, then R/W), shifts LSB first, and has 4-byte pages. Each byte is written at once. The address advances after every byte read, so a current-address read gets the next byte. A NES 2.0 header must give the EEPROM size ($10).
 
+**Small programs.** An 8 KiB program chip (NROM, Galaxian), whose size an NES 2.0 header gives as a power of two, is stored twice in memory while loading. Other sizes given that way are refused.
+
 Other board variants and save layouts are refused with a clear message rather than guessed at.
 
 The new boards were checked by running real games headless (`tests/game_smoke.mjs`), by looking at their screens, and by the core contract (save states included) on one game per board. They have no reference emulator to compare against, so they're less proven than the 6.23 boards.

@@ -341,6 +341,7 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     rc = nes_load_rom(size);
     if (rc) return load_error(rc);
     set_speed();
+    size = rom_len;                                /* loading may store a small program twice */
     h = fnv1a(rom_input + 16, size - 16);
     normal_speed = h == 0xf2dc7dcd887d38f6ull;     /* Super Cars, whatever its header */
     h = fnv1a(rom_input, size);
