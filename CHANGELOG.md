@@ -2,6 +2,7 @@
 
 ## Next
 
+- Link cable: two Game Boy, Game Boy Color or Game Boy Advance games side by side, for trades, battles and two-player games. Choose the second game under Link cable; F9 changes which one you control, or a second controller plays it. Each game keeps its own save.
 - Pokémon Mini: all eleven games play, with sound, saves, the clock, rumble, save states and cheats. No BIOS file is needed. C is R, shaking the console is L, and the power button, which some games are ended with, is Select. The grays the games make by blinking are steady. Two consoles can't be connected by infrared.
 - Game & Watch: 56 units play, from Ball to Mario the Juggler, with sound, save states and cheats. With an artwork ZIP they show the printed background behind the black figures, their shadows, or the whole unit with its buttons moving. Games for two hands use both sides of the controller, and the Micro Vs. games take a second one.
 - Virtual Boy: all its games play, with both D-pads, sound, saves, save states and cheats. Choose under System how to see them: flat, with red and cyan glasses, or side by side with or without crossing your eyes, and in red as on the console, white, green or amber.

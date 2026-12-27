@@ -67,11 +67,12 @@ static void dma_tick(void) {
  * (mooneye serial/boot_sclk_align, with DIV fixed by boot_div). */
 static void serial_tick(u16 old_div) {
     u16 bit, before = (u16)(old_div + 4), now = (u16)(g.div + 4);
-    if ((g.sc & 0x81) != 0x81) return;          /* only an internal-clock transfer runs */
+    if ((g.sc & 0x81) != 0x81 || link_waiting()) return;    /* only our own clock's runs */
     bit = (g.cgb && (g.sc & 2)) ? (1u << 3) : (1u << 8);
     if (!(before & bit) || (now & bit)) return;
     g.sb = (u8)(g.sb << 1 | 1);                  /* nothing connected: shifts in 1s */
     if (++g.serial_bits >= 8) {
+        if (link_wait()) return;                 /* the other console's byte comes now */
         g.serial_bits = 0;
         g.sc &= 0x7F;
         g.iflag |= INT_SERIAL;
@@ -147,7 +148,8 @@ static u32 quiet, owed;
 static u32 before_fall(u32 div, u32 bit) { return (bit * 2 - (div & (bit * 2 - 1)) + 3) / 4 - 1; }
 
 /* The M-cycles from here in which nothing happens: up to the nearest of the
- * timer, the sound's steps, the link port, the picture and the frame's end. */
+ * timer, the sound's steps, the link port, the picture, the frame's end and
+ * the end of this console's turn when two are linked. */
 static u32 count_quiet(void) {
     u32 n, dots = g.double_speed ? 2 : 4, k;
     if (oc_left || g.dma_active || g.dma_delay || g.tima_state || tac_write >= 0) return 0;
@@ -161,7 +163,9 @@ static u32 count_quiet(void) {
     /* A frame can end by its length (emu_run_frame). */
     k = g.frame_dots < GB_DOTS_PER_FRAME ? GB_DOTS_PER_FRAME : 2 * GB_DOTS_PER_FRAME;
     k = g.frame_dots < k ? (k - g.frame_dots - 1) / dots : 0;
-    return k < n ? k : n;
+    if (k < n) n = k;
+    if (link_on && (k = link_dots_left() / dots) < n) n = k;
+    return n;
 }
 
 /* Counts the M-cycles owed, so the divider, picture and clocks are up to
@@ -174,6 +178,9 @@ void time_settle(void) {
     if (g.lcdc & 0x80) g.dot = (u16)(g.dot + dots);
     dots_pass(dots);
 }
+
+/* The dots passed but not counted yet. */
+u32 time_owed(void) { return owed * (g.double_speed ? 2 : 4); }
 
 /* An M-cycle in which something may happen, all of it worked out. */
 static void tick_busy(void) {
@@ -630,6 +637,7 @@ static void io_write(u16 addr, u8 val) {
         g.sc = (u8)(val & (g.cgb ? 0x83 : 0x81));
         if ((val & 0x81) == 0x81) {
             g.serial_bits = 0;
+            link_begin();
             /* for test tools */
             if (gb_serial_len < sizeof gb_serial_log) gb_serial_log[gb_serial_len++] = g.sb;
         }
@@ -745,6 +753,7 @@ void bus_write(u16 addr, u8 val) {
 void gb_reset_io(void) {
     g.joyp = gm.hw ? 0x30 : 0x00;  /* the monochrome boot ROM leaves both rows selected */
     g.sb = 0; g.sc = 0; g.serial_bits = 0;
+    link_reset();
     /* mooneye boot_div; the Advance's boot ROM takes one M-cycle longer. */
     g.div = !gm.hw ? 0xABC8 : (u16)((g.cgb ? 0x1EA0 : 0x2674) + (gm.hw == HW_AGB ? 4 : 0));
     g.tima = 0;

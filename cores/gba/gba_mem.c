@@ -120,7 +120,11 @@ void time_plan(void) {
             if (c < horizon) horizon = c;
         }
     }
+    horizon = link_horizon(horizon);
 }
+
+/* Cycles the CPU has used that the rest hasn't seen yet. */
+u32 time_due(void) { return due; }
 
 /* Moves everything but the CPU on by n cycles, in which nothing happens before
  * the last. */
@@ -904,6 +908,7 @@ static u32 io_read16(u32 off) {
     if (off >= 0x60 && off < 0xB0) return apu_io_read(off);
     if (off >= 0xB0 && off < 0xE0 && (off - 0xB0) % 12 == 8) return 0;
     if (off == 0x302 || off == 0x206 || off == 0x20A) return 0;
+    if (off >= 0x120 && off < 0x136) return link_read(off, io16(off));
     return io16(off);
 }
 
@@ -939,6 +944,9 @@ static void io_write16_now(u32 off, u32 v) {
         g.io[0x301] = (u8)(v >> 8);
         cpu_halt();
         return;
+    case 0x120: case 0x122: case 0x124: case 0x126: case 0x128: case 0x12A: case 0x134:
+        v = link_write(off, v);
+        break;
     default: break;
     }
     ppu_before_write(off, v);
@@ -1000,6 +1008,7 @@ void io_reset(void) {
     g.io[0x036 + 1] = 0x01;          /* BG3PD */
     g.io[0x088 + 1] = 0x02;          /* SOUNDBIAS = 0x200 */
     g.io[0x134 + 1] = 0x80;          /* RCNT */
+    link_reset();
     g.ie = g.if_ = g.ime = g.waitcnt = 0;
 }
 

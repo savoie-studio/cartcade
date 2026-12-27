@@ -13,7 +13,7 @@ import { writeCht } from './cheats.js';
 
 const FORMAT = 1;
 const MAX_FILE = 64 << 20;
-const GAME_KEY = /^([a-z0-9]+):[0-9a-f]{64}$/;
+const GAME_KEY = /^([a-z0-9]+):[0-9a-f]{64}(?::2)?$/;     // :2 is a second copy's (app.js)
 const STATE_KEY = /^([a-z0-9]+:[0-9a-f]{64}):slot\d+$/;
 
 // ---- writing a ZIP ----

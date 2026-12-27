@@ -218,6 +218,7 @@ void bus_fetch(u32 addr, u32 width, u32 seq);   /* an opcode's time only */
 void bus_idle(u32 n);                /* internal cycles */
 void time_sync(void);                /* brings the hardware up to the CPU */
 void time_plan(void);
+u32  time_due(void);
 void wait_table(void);               /* the access times WAITCNT asks for */
 void loop_back(u32 at);              /* the CPU jumped back a little: is it waiting? */
 extern u32 loop_seen;                /* something happened that it can't be waiting through */
@@ -249,6 +250,17 @@ extern u32 apu_owed;                 /* cycles it hasn't run yet */
 void apu_io_write(u32 addr, u32 value);
 void apu_timer_overflow(u32 timer);
 u32  apu_io_read(u32 addr);
+
+/* gba_link.c */
+u32  link_horizon(u32 most);
+u32  link_read(u32 off, u32 v);
+u32  link_write(u32 off, u32 v);
+void link_reset(void);
+
+/* gba_core.c: the parts of a frame, for emu_run_frame and emu_link_run */
+void gba_frame_begin(void);
+u32  gba_frame_over(void);
+void gba_frame_end(void);
 
 /* gba_bios.c */
 void bios_hle_init(void);

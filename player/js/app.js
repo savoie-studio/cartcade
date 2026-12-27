@@ -18,6 +18,7 @@ import { BigMenu } from './menu.js';
 import { Video, FILTERS, CABLES, PRESETS, thumbnail } from './video.js';
 import { Audio, AUDIO_FILTERS } from './audio.js';
 import { readTilt, Rumble, CameraFeed } from './extras.js';
+import { LinkCable } from './link.js';
 import { KINDS, scan, listHandle, listPicked, listEntry, fileFromHandle,
   splitName } from './library.js';
 import { parseCodes, writeCht, readCht, exampleCodes, GBA_FORMATS,
@@ -180,7 +181,7 @@ async function startGame({ name, bytes, system, from, gw = null }) {
   session = { core, system, name, from, gw, gameKey, hash, lastSave, undo: null, clockAt,
     ports: core.info.ports, setRegion,
     lcdFor: () => system.lcdColors?.(bytes, settings.gbModel) ?? null,
-    saveFailed: false, saveUnread, carts: [null, null, null, null] };
+    saveFailed: false, saveUnread, link: null, carts: [null, null, null, null] };
   if (syncClock() >= 60) saveNote += 'Its clock caught up with the time since you last played. ';
   chooseScreen();
   showSaveWarning();
@@ -356,8 +357,9 @@ function noteRecent(picture = false) {
 // what a button does. After each real frame the core runs one or two more
 // with the same buttons, their picture is shown, and it goes back, so the
 // game itself goes on as ever. Not with a Game Boy game in a Transfer Pak:
-// its save isn't part of the machine's state and wouldn't go back. The idea
-// is RetroArch's "run-ahead"; the code is our own.
+// its save isn't part of the machine's state and wouldn't go back, nor would
+// the other console at the end of a link cable. The idea is RetroArch's
+// "run-ahead"; the code is our own.
 function loop(t) {
   requestAnimationFrame(loop);
   input.active = !!session && !paused;
@@ -365,7 +367,7 @@ function loop(t) {
   input.pollShortcuts();
   if (menu.view) menu.poll(input.menuButtons(), t);
   if (!session || paused) { last = 0; return; }
-  const { core } = session;
+  const { core, link } = session;
   runCartClocks(session);
   const behind = Date.now() - session.clockAt;
   if (Math.abs(behind) > 2000) syncClock();
@@ -415,7 +417,11 @@ function loop(t) {
   soundDue = fast ? Math.min(soundDue + dt, 100) : 0;
   let ran = 0;
   while (ran < due && ran < 4 * speed && !(fast && ran && performance.now() - began > budget)) {
-    const masks = input.poll(core.info.system_id, core.info.ports);
+    const masks = input.poll(core.info.system_id, link ? 2 : core.info.ports);
+    if (link) {
+      if (link.second) masks.reverse();
+      link.core.setInput(0, masks.pop() & core.info.buttons);
+    }
     // A mouse in port 1 leaves port 2 to player 1.
     if (session.device === 'mouse') masks.splice(0, 2, 0, masks[0] | masks[1]);
     masks.forEach((mask, port) => core.setInput(port, mask & core.info.buttons & ~STICK_BITS));
@@ -427,14 +433,15 @@ function loop(t) {
     pointer.frame(core, settings.scopeTurbo);
     session.cheats?.engine.run();
     beforeFrame();
-    core.runFrame();
+    if (link) link.cable.runFrame(); else core.runFrame();
     if (session.extras.rumble) shaking.forEach((most, port) => {
       shaking[port] = Math.max(most, core.rumble(port));
     });
     // In fast forward only as many frames are heard as real time has room
     // for, so sound keeps its pitch and its queue neither fills nor empties.
     if (!fast || soundDue >= 1000 / core.fps) {
-      audio.push(core.audio(), core.info.audio_rate);
+      const sounds = link ? link.cable.sounds[+link.second] : [core.audio()];
+      for (const sound of sounds) audio.push(sound, core.info.audio_rate);
       soundDue -= 1000 / core.fps;
     }
     ran++;
@@ -443,7 +450,7 @@ function loop(t) {
   if (due > ran) acc = 0; // fell far behind: skip rather than rush
   // Show the last frame, or the one after it with quicker controls.
   if (ran) {
-    const show = () => video.draw(core.video());
+    const show = () => video.draw(link ? linkedPicture() : core.video());
     if (settings.runAhead && !fast && !session.noAhead && !session.carts.some(Boolean)) {
       try { core.peekAhead(settings.runAhead, () => { session.cheats?.engine.run(); }, show); }
       catch (err) { session.noAhead = true; fail(err); }
@@ -502,7 +509,7 @@ function applyMute() { audio.setMuted(settings.muted || (fast && settings.fastMu
 function setFast(on) {
   if (!session) return;
   fast = on;
-  session.core.holdClock(on);
+  session.core.holdClock(on);           // the linked game's always is
   applyMute();
   resetMeter();
   updateUi();
@@ -553,7 +560,7 @@ async function flushSave(force) {
   else if (s.core.saveRamSize())
     due.push({ of: s, key: s.gameKey, now: s.core.saveRam(), name: s.name });
   for (const cart of s.carts) if (cart?.size)
-    due.push({ of: cart, key: cart.key, now: s.core.gbCartSave(cart.port), name: cart.saveName });
+    due.push({ of: cart, key: cart.key, now: cart.read(), name: cart.saveName });
   const changed = due.filter(d => (force && d.of === s) || d.of.saveFailed ||
     !sameBytes(d.now, d.of.lastSave));
   if (!changed.length) return !s.saveFailed;
@@ -682,8 +689,15 @@ async function refreshSlots() {
 }
 
 // Puts the machine in the chosen slot, with a small picture of it.
+// A state holds one console, so with two linked there are none.
+function statesAllowed() {
+  if (!session?.link) return !!session;
+  status('Save states don\'t work while the link cable is in. Games still save by themselves.');
+  return false;
+}
+
 async function saveState() {
-  if (!session) return;
+  if (!statesAllowed()) return;
   try {
     const { core } = session;
     const bytes = tagState(core.saveState(), session.hash, session.clockAt);
@@ -711,7 +725,7 @@ function loadStateBytes(bytes, label, made) {
 }
 
 async function loadState() {
-  if (!session) return;
+  if (!statesAllowed()) return;
   try {
     const rec = await states.get(slotKey());
     if (!rec) { status(`Slot ${settings.slot} is empty.`); return; }
@@ -721,7 +735,7 @@ async function loadState() {
 
 // Returns the machine to where it was when a state was last loaded.
 function undoLoad() {
-  if (!session?.undo) return;
+  if (!session?.undo || !statesAllowed()) return;
   try {
     session.core.loadState(session.undo.bytes);
     session.clockAt = session.undo.clockAt;
@@ -870,7 +884,9 @@ function channelKey(name) { return `${session.core.info.system_id}:${name}`; }
 function applyChannelVolumes() {
   if (!session) return;
   session.core.channels.forEach((name, i) => {
-    session.core.setChannelVolume(i, (settings.channelVolumes[channelKey(name)] ?? 100) * 2.56);
+    const volume = (settings.channelVolumes[channelKey(name)] ?? 100) * 2.56;
+    session.core.setChannelVolume(i, volume);
+    session.link?.core.setChannelVolume(i, volume);
   });
 }
 
@@ -1731,6 +1747,7 @@ function initSettingsUi() {
   oc.onchange = () => {
     settings.overclock = +oc.value; persist();
     session?.core.setOverclock(settings.overclock);
+    session?.link?.core.setOverclock(settings.overclock);
     status(settings.overclock > 100 ? `CPU overclock set to ${settings.overclock}%.`
       : 'CPU overclock off.', 'ok');
   };
@@ -2072,6 +2089,7 @@ $('state-save').onclick = $('quick-save').onclick = saveState;
 $('state-load').onclick = $('quick-load').onclick = loadState;
 $('state-undo').onclick = undoLoad;
 $('state-export').onclick = () => {
+  if (!statesAllowed()) return;
   try {
     download(tagState(session.core.saveState(), session.hash, session.clockAt),
       `${baseName()}.${session.core.info.system_id}.mstate`);
@@ -2081,7 +2099,7 @@ $('state-export').onclick = () => {
 $('state-import').onchange = async ev => {
   const f = ev.target.files[0];
   ev.target.value = '';
-  if (!f || !session) return;
+  if (!f || !statesAllowed()) return;
   try { loadStateBytes(new Uint8Array(await f.arrayBuffer()), f.name); }
   catch (err) { fail(err); }
 };
@@ -2126,6 +2144,7 @@ const ACTIONS = [
   { id: 'load', label: 'Load state', key: 'F8', run: () => loadState() },
   { id: 'pause', label: 'Pause or resume', key: 'F3', run: () => setPaused(!paused) },
   { id: 'fast', label: 'Fast forward', key: 'F4', run: () => setFast(!fast) },
+  { id: 'link', label: 'Control the other linked game', key: 'F9', run: () => swapLinked() },
   { id: 'menu', label: 'Big menu', key: 'F2', pad: [10, 11], run: () => toggleMenu() },
 ];
 function shortcutFor(a) {
@@ -2139,6 +2158,7 @@ function shortcutFor(a) {
 }
 // Shortcuts as the user reads them.
 const keysName = keys => keys.map(k => describeBinding('key:' + k)).join(' + ');
+const shortcutName = id => keysName(shortcutFor(ACTIONS.find(a => a.id === id)).keys);
 const padName = pad => (pad ? pad.map(describePadButton).join(' + ') : '—');
 
 // Hands the shortcuts to input.js, and names them wherever the page does.
@@ -2146,7 +2166,7 @@ function applyHotkeys() {
   // With the big menu open, only its own shortcut works.
   input.shortcuts = ACTIONS.map(a => ({ ...shortcutFor(a),
     run: () => { if (!menu.view || a.id === 'menu') a.run(); } }));
-  const name = id => keysName(shortcutFor(ACTIONS.find(a => a.id === id)).keys);
+  const name = shortcutName;
   $('pause').title = `Pause or resume (${name('pause')})`;
   $('fast').title = `Run at ${settings.fastSpeed}× speed until pressed again (${name('fast')})`;
   $('state-save').title = name('save');
@@ -2325,10 +2345,14 @@ screenEl.addEventListener('pointerleave', () => { mouseTilt.x = mouseTilt.y = 0;
 // Shows the panel's controls for what this cartridge or console has.
 function setUpExtras() {
   const x = session.extras = session.core.extras(), paks = session.core.hasPaks();
-  const sides = session.core.diskSides();
-  $('extras').hidden = !paks && !sides && !Object.values(x).some(Boolean);
+  const sides = session.core.diskSides(), special = Object.values(x).some(Boolean);
+  const cable = session.core.hasLink();
+  $('extras').hidden = !paks && !sides && !cable && !special;
   $('extras').querySelector('summary').textContent = paks ? 'Controller Paks and rumble'
-    : sides ? 'Disk' : 'Cartridge extras';
+    : sides ? 'Disk' : !cable ? 'Cartridge extras'
+    : special ? 'Cartridge extras and link cable' : 'Link cable';
+  $('extras-link').hidden = !cable;
+  showLink();
   $('extras-disk').hidden = !sides;
   $('disk-side').replaceChildren(new Option('No disk', -1),
     ...Array.from({ length: sides }, (_, i) => new Option(diskSideName(i, sides), i)));
@@ -2487,7 +2511,8 @@ async function insertCart(port, file) {
     if (size && rec?.bytes) s.core.setGbCartSave(port, fitSave(rec.bytes, size).bytes);
     s.carts[port] = { port, key, size, name: game.name, saveName: rec?.name ?? game.name,
         lastSave: s.core.gbCartSave(port), clockAt: rec?.updated ?? Date.now(),
-        saveFailed: false };
+        saveFailed: false, read: () => s.core.gbCartSave(port),
+        advance: seconds => s.core.advanceGbCart(port, seconds) };
   } catch (err) { s.core.setGbCart(port, null); throw err; }
   runCartClocks(s);
 }
@@ -2508,7 +2533,7 @@ async function removeCart(port) {
   return true;
 }
 function exportCartSave(cart) {
-  download(session.core.gbCartSave(cart.port), `${cart.name.replace(/\.[^.]+$/, '')}.sav`);
+  download(cart.read(), `${cart.name.replace(/\.[^.]+$/, '')}.sav`);
 }
 
 // Puts back the game chosen before, where the library can read it without
@@ -2564,7 +2589,8 @@ async function chooseGbGame(port, file, from) {
 // Opens the library to choose it from.
 function pickGbGame(port) {
   if (!session) return;
-  lib.pick = { port, title: `Choose the Game Boy game for controller ${port + 1}'s Transfer Pak.` };
+  lib.pick = { kinds: ['gb', 'gbc'], choose: (file, from) => chooseGbGame(port, file, from),
+    title: `Choose the Game Boy game for controller ${port + 1}'s Transfer Pak.` };
   showLibrary(true);
 }
 // Their clocks run by the computer's, whole seconds at a time.
@@ -2572,10 +2598,129 @@ function runCartClocks(s) {
   for (const cart of s.carts) {
     const gap = cart ? Math.floor((Date.now() - cart.clockAt) / 1000) : 0;
     if (gap < 1) continue;
-    s.core.advanceGbCart(cart.port, gap);
+    cart.advance(gap);
     cart.clockAt += gap * 1000;
   }
 }
+
+// ------------------------------------------------- link cable
+// session.link: { core, cable, second } while a second game is linked to the
+// one that was opened. `second`: the first controller and the keyboard play
+// that one, and a second controller plays the other. Its save is kept like a
+// Transfer Pak game's, as one more of session.carts, so that all that looks
+// after those (storing, warning, closing) looks after it too.
+const LINKED = 4;                               // its place there
+
+// Links a second game to the running one, which goes on where it was. Throws,
+// leaving things as they were, if its save can't be read: it would then be
+// written over.
+async function linkGame(file) {
+  const s = session, game = await readGameFile(file), { system } = game;
+  if (system.id !== s.system.id)
+    throw new Error(`${game.name} is for the ${system.name}. The cable links two games for the ` +
+      `same console, the ${s.system.name} here.`);
+  const hash = await hashBytes(game.bytes);
+  // Two copies of one game are two cartridges, each with its own save.
+  const twin = hash === s.hash, key = `${system.id}:${hash}${twin ? ':2' : ''}`;
+  const { core } = await loadBios(await Core.create(system.core), system);
+  core.setModel(settings.gbModel);
+  core.loadRom(game.bytes);
+  core.setOverclock(settings.overclock);
+  core.holdClock(true);                         // runCartClocks moves it on
+  if (s !== session || !await unlinkGame()) return;
+  const size = core.saveRamSize(), rec = await saves.get(key);
+  if (s !== session) return;
+  if (size && rec?.bytes) core.setSaveRam(fitSave(rec.bytes, size).bytes);
+  s.carts[LINKED] = { key, size, name: game.name,
+    saveName: rec?.name ?? (twin ? `Second copy of ${game.name}` : game.name),
+    lastSave: core.saveRam(), clockAt: rec?.updated ?? Date.now(), saveFailed: false,
+    read: () => core.saveRam(), advance: seconds => core.advanceClock(seconds) };
+  s.link = { core, cable: new LinkCable(s.core, core), second: false, twin };
+  runCartClocks(s);
+  applyChannelVolumes();
+  audio.clear();
+  showLink();
+  status(`${game.name} is linked. ${swapHint()}`, 'ok');
+}
+const swapHint = () => `${shortcutName('link')} changes which game you control; a second ` +
+  'controller plays the other.';
+
+// Takes the second game away once its save is stored. Returns false if it
+// stays.
+async function unlinkGame() {
+  const s = session, cart = s?.carts[LINKED];
+  if (!cart) return true;
+  await flushSave(false);
+  if (s !== session) return false;
+  if (cart.saveFailed) {
+    if (!confirm(`The save for ${cart.name} could not be stored in this browser.\n\nOK downloads ` +
+      `it as a file, then unplugs the cable. Cancel leaves it in.`)) return false;
+    exportCartSave(cart);
+  }
+  s.link.cable.unplug();
+  s.link = s.carts[LINKED] = null;
+  audio.clear();
+  video.draw(s.core.video());
+  showSaveWarning();
+  showLink();
+  return true;
+}
+
+// The keyboard and first controller go to the other game, and its sound is
+// heard instead.
+function swapLinked() {
+  const link = session?.link;
+  if (!link) return;
+  link.second = !link.second;
+  audio.clear();
+  video.draw(linkedPicture());
+  showLink();
+  const name = link.second ? session.carts[LINKED].name : session.name;
+  const which = !link.twin ? '' : link.second ? ' (second copy)' : ' (first copy)';
+  status(`You control ${splitName(name).title}${which}.`, 'ok');
+}
+
+// Both pictures: side by side, or one above the other in a tall window.
+function linkedPicture() {
+  return session.link.cable.picture(+session.link.second,
+    screenEl.clientHeight > screenEl.clientWidth);
+}
+
+// The panel's part about it.
+function showLink() {
+  const link = session?.link, cart = session?.carts[LINKED];
+  $('link-note').textContent = !link ? 'Links a second game to this one, for trades, battles ' +
+      'and two-player games. Each keeps its own save, the same one as when it is played alone.'
+    : `Linked with ${cart.name}. ` + (link.twin ? 'It is a second copy with a save of its own. '
+      : cart.size ? 'It uses the save kept in this browser. ' : '') +
+      `You control the ${link.second ? 'second' : 'first'} game. ${swapHint()}`;
+  $('link-swap').hidden = $('link-out').hidden = !link;
+  $('link-save').hidden = !cart?.size;
+}
+
+// Links the game the user chose, or says why not.
+async function chooseLinked(file) {
+  if (loading || !session) return;
+  loading = true;
+  try { await linkGame(file); } catch (err) { fail(err); } finally { loading = false; }
+}
+$('link-pick').onclick = () => {
+  if (!session) return;
+  const { id, name } = session.system;
+  lib.pick = { kinds: id === 'gb' ? ['gb', 'gbc'] : [id], choose: chooseLinked,
+    title: `Choose the ${name} game at the other end of the cable.` };
+  showLibrary(true);
+};
+$('link-file').onchange = ev => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (f) chooseLinked(f);
+};
+$('link-swap').onclick = swapLinked;
+$('link-save').onclick = () => exportCartSave(session.carts[LINKED]);
+$('link-out').onclick = async () => {
+  if (await unlinkGame()) status('The link cable is out.', 'ok');
+};
 
 // Gives the core what its sensors and camera see, before each frame.
 function beforeFrame() {
@@ -2668,7 +2813,7 @@ new ResizeObserver(() => video.redraw()).observe(screenEl);
 // ------------------------------------------------------------ library
 // Folders the user adds (see library.js). lib.files: folder id -> Map of
 // path -> File, for folders picked with the file input in this visit.
-// pick: { port, title } while choosing a Transfer Pak's game; pausedGame: the
+// pick: { kinds, choose, title } while choosing a Transfer Pak's or a linked game; pausedGame: the
 // library paused the game, so closing it lets the game go on.
 const lib = { folders: [], files: new Map(), kind: 'all', shown: 0, list: [], pausedGame: false,
   pick: null };
@@ -2858,7 +3003,7 @@ function renderLibrary() {
     box.append(chip);
   }
   const all = lib.folders.flatMap(f => f.games.map(g => ({ ...g, folder: f })))
-      .filter(g => !lib.pick || g.kind === 'gb' || g.kind === 'gbc');
+      .filter(g => !lib.pick || lib.pick.kinds.includes(g.kind));
   if (!all.some(g => g.kind === lib.kind)) lib.kind = 'all';
   $('lib-pick').hidden = !lib.pick;
   $('lib-pick').textContent = lib.pick?.title ?? '';
@@ -2903,7 +3048,7 @@ function renderGames() {
     (canPickFolder ? '' : ' This browser can\'t keep access to a folder, so add it again each ' +
       'time you open the player.');
   else if (!lib.all.length)
-    note.textContent = lib.pick ? 'No Game Boy games in the library folders. Close this and use ' +
+    note.textContent = lib.pick ? 'No such games in the library folders. Close this and use ' +
       'Open a file.' : 'No games found in the library folders.';
   else note.textContent = lib.list.length ? '' : 'No games match.';
 }
@@ -2935,7 +3080,8 @@ $('lib-list').addEventListener('scroll', ev => {
     moreGames();
 });
 
-// Reads a game from its folder and starts it, or puts it in a Transfer Pak.
+// Reads a game from its folder and starts it, or hands it to whoever asked
+// for one (lib.pick).
 async function playFromLibrary(g) {
   const f = g.folder, dir = g.path.slice(0, g.path.lastIndexOf('/') + 1);
   const read = path => f.handle ? fileFromHandle(f.handle, path) : lib.files.get(f.id).get(path);
@@ -2950,9 +3096,9 @@ async function playFromLibrary(g) {
     return;
   }
   if (lib.pick) {
-    const { port } = lib.pick;
+    const { choose } = lib.pick;
     showLibrary(false);
-    await chooseGbGame(port, file, g);
+    await choose(file, g);
     return;
   }
   // Hides the library once the game starts.

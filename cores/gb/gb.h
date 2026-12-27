@@ -202,6 +202,7 @@ void cpu_write(u16 addr, u8 val);
 void cpu_idle(void);                   /* one internal M-cycle */
 void cpu_sleep(void);                  /* one, or as many as nothing happens in */
 void time_settle(void);                /* brings the divider, picture and clocks up to the CPU */
+u32  time_owed(void);                  /* dots it hasn't counted yet */
 void rom_map_clear(void);              /* the ROM banks may have changed */
 void gb_reset_io(void);
 void gb_boot_done(void);              /* the boot ROM switched itself off */
@@ -229,6 +230,19 @@ void chip_reset(void);
 void chip_advance_clock(u32 seconds);
 void cart_reset(void);
 void hdma_service(void);              /* H-Blank DMA block, when one is due */
+
+/* gb_link.c */
+extern u32 link_on;
+u32  link_dots_left(void);
+void link_begin(void);
+u32  link_wait(void);
+u32  link_waiting(void);
+void link_reset(void);
+
+/* gb_core.c: the parts of a frame, for emu_run_frame and emu_link_run */
+void gb_frame_begin(void);
+u32  gb_frame_over(void);
+void gb_frame_end(void);
 
 /* gb_cpu.c */
 void cpu_reset(void);

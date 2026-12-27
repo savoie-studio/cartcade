@@ -221,6 +221,17 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
             picture</label>
         </div>
       </div>
+      <div id="extras-link">
+        <p id="link-note" class="hint"></p>
+        <div class="row buttons">
+          <button id="link-swap" hidden>Control the other game</button>
+          <button id="link-pick">From the library…</button>
+          <label class="button">Open a file…<input id="link-file" type="file"
+            accept=".gb,.gbc,.cgb,.gba,.zip" hidden></label>
+          <button id="link-save" hidden>Export its save</button>
+          <button id="link-out" hidden>Unplug</button>
+        </div>
+      </div>
       <div id="extras-pak">
         <div id="pak-rows"></div>
         <p class="hint">Some games save to a Controller Pak instead of the cartridge, others shake a

@@ -288,6 +288,12 @@ pokemon_mini() {
   node tests/cheats.mjs player/cores/pm.wasm "$ROMS/synthetic.min" | tail -n +2
 }
 
+# Two consoles on a link cable.
+link_cable() {
+  echo "== Link cable"
+  node tests/link.mjs | tail -1
+}
+
 # Builds rearranged copies of the cores to load earlier states in.
 old_states() {
   echo "== Save states from earlier versions and in changed cores"
@@ -310,7 +316,7 @@ start() {
 
 ALL=(sound test_system nes_contract browser nes_programs game_boy game_boy_advance
   super_nintendo nintendo_64 virtual_boy
-  game_and_watch pokemon_mini old_states)
+  game_and_watch pokemon_mini link_cable old_states)
 for group in "${ALL[@]}"; do start "$group"; done
 
 # Every group finishes and shows its output, in the order above.

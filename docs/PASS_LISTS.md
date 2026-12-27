@@ -8,6 +8,8 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **auto** Every changeable variable is saved, or listed with the reason it isn't.
 - **auto** Save states kept from earlier versions still load.
 - **auto** The player in a real browser: loading, saves, states, keys, backup, cheats, extras.
+- **auto** `link.mjs`: two Game Boys or Advances on a link cable exchange every number at every speed and in every mode, with the same result each time.
+- **by hand** The link cable in real games: Tetris (Mario and Luigi), a trade between Pokémon Red and Blue and one between Ruby and Sapphire (at 200% overclock too), Ruby and Sapphire's Colosseum and Emerald's trade room entered, and a two-player race in Mario Kart: Super Circuit.
 - **auto** `audio.mjs`: the sound sent to the sound card holds no invalid or missing sample, at six pairs of rates.
 - **auto** `overclock_rules.mjs`: with the CPU overclock on, code that DMA copies is in place before the CPU jumps to it (Game Boy Advance), and a game's first 10 seconds go exactly as at normal speed (NES, Super Nintendo).
 - **by hand** Every game of the library with the CPU overclock against normal speed, with the same button presses: a minute at 200% (NES, Super Nintendo and Game Boy Advance at 150% too), a minute and a half at both on the Nintendo 64. In these runs no game stops any more only because of it.

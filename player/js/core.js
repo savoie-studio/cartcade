@@ -278,6 +278,19 @@ export class Core {
   setDisk(side) { this.e.emu_set_disk(side); }
   setDiskAuto(on) { this.e.emu_set_disk_auto?.(on ? 1 : 0); }
 
+  // The link cable, for link.js (see docs/CORE_INTERFACE.md).
+  hasLink() { return !!this.e.emu_link_plug; }
+  linkPlug(end) { this.e.emu_link_plug(end); }
+  linkTime() { return this.e.emu_link_time(); }
+  linkSlice() { return this.e.emu_link_slice(); }
+  linkRun(time) { return this.e.emu_link_run(time); }
+  linkBits() { return this.e.emu_link_bits(); }
+  linkSent() { return this.e.emu_link_sent(); }
+  linkAnswer(bits, value) { return this.e.emu_link_answer(bits, value); }
+  linkFinish(value) { this.e.emu_link_finish(value); }
+  linkLines() { return this.e.emu_link_lines(); }
+  linkSee(lines) { this.e.emu_link_see(lines); }
+
   // What cheats.js needs of the game's memory, or null where the core has
   // no cheats: the RAM blocks to search, and reading, writing and patching.
   cheatMemory() {

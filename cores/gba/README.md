@@ -101,6 +101,7 @@ These showed nothing for longest:
 - **The CPU overclock** (a player setting) makes the CPU's instructions take less time while the picture, timers, sound and DMA keep their speed. Pausing everything but the CPU once a frame for the extra time instead (as the NES and Game Boy cores do) left Kim Possible 2 with a looped object list and then a crash. While a transfer is about to start or an interrupt is on its way, a few cycles, the CPU runs at normal speed: Golden Sun: The Lost Age, Mario Golf: Advance Tour, Mario Tennis: Power Tour and others have DMA copy code to the stack and jump into it, and otherwise got there before the copy. Iridion 3D always runs at normal speed: it uses one DMA channel both for the picture's lines and for copies, and when faster it could start a copy while the channel was taken and wait for ever.
 - **The cartridge clock** runs on emulated time; the player adds the time a game was closed or paused (`emu_advance_clock`). In fast forward the player holds it (`emu_hold_clock`) and moves it on by real time.
 - **Clock save files are 16 bytes longer** than the game's data, because the clock is stored after it. Other emulators lay out their clock data differently.
+- **The link cable** (`gba_link.c`) joins two instances of this core (see [docs/CORE_INTERFACE.md](../../docs/CORE_INTERFACE.md)), in multi-player mode and in the 8- and 32-bit normal modes. The data changes places whole, when a transfer ends. UART, the JOY bus, the Wireless Adapter and more than two consoles aren't supported, and without a cable the port does nothing.
 - **Without a BIOS file, the BIOS sound-driver calls are not provided** (0x1A to 0x1E and 0x20 to 0x2A, all but SoundBias and MidiKey2Freq), nor is multiboot. Commercial games bring their own sound driver.
 - **Mid-line changes** are placed to within a few pixels, because the picture is drawn a line at a time. Palette, video memory and sprite changes during a line, and affine registers, show from the next line.
 - **Timing the test programs still catch:**
@@ -108,5 +109,5 @@ These showed nothing for longest:
   - Interrupts that arrive during DMA can be taken an instruction early.
   - Without a BIOS file, BIOS calls take no time of their own.
   - The CPU never waits for the picture to finish with video memory.
-  - The serial port doesn't transfer, and the CPU's LDM quirk with user-mode registers isn't modeled.
+  - The CPU's LDM quirk with user-mode registers isn't modeled.
 - **EEPROM saves are always 8 KiB.** A game with the 512-byte chip uses the start of it, so its exported `.sav` file is larger than other emulators'. The player accepts the shorter files other emulators make (512-byte EEPROM saves, or clock-game saves without the clock bytes) and fills the rest with zeros; the clock then starts over.

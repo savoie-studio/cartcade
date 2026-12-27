@@ -16,6 +16,7 @@ import { buildRom as pokemonMini } from './pm_synthetic_rom.mjs';
 import { writeZip } from '../player/js/backup.js';
 import { buildRom as pakCheck } from './n64_gbpak.mjs';
 import { makeBios, makeDisk } from './made_disk.mjs';
+import { gameBoy as linkedGame } from './link.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -114,6 +115,20 @@ async function launch(sound = '--autoplay-policy=no-user-gesture-required') {
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
   return { send, close };
+}
+
+// Waits until the player on the page has started: near the end of its start
+// it makes the BIOS fields. On a busy computer that can take a while, and what
+// is given to the page before is lost.
+async function started(send) {
+  await new Promise(r => setTimeout(r, 1500));
+  for (let tries = 0; tries < 150; tries++) {
+    const r = await send('Runtime.evaluate',
+      { expression: `!!document.getElementById('bios-file-fds')`, returnByValue: true });
+    if (r.result?.value ?? r.result?.result?.value) return;
+    await new Promise(done => setTimeout(done, 200));
+  }
+  throw new Error('the player did not start');
 }
 
 // ---- checks in the page ----
@@ -1343,8 +1358,9 @@ async function extrasChecks(send) {
   };
   await inPage(send,
       `window.confirm = () => true; $('mute').checked || $('mute').click(); return true;`);
-  await check('a plain cartridge shows no extras', 0x10, `return $('extras').hidden && shown === ` +
-    `'';`);
+  await check('a plain cartridge shows only the link cable', 0x10, `return shown === '' &&
+    !$('extras-link').hidden &&
+    $('extras').querySelector('summary').textContent === 'Link cable';`);
   await check('a tilt cartridge shows its controls', 0x22, `return shown === 'tilt';`);
   await check('a rumble cartridge shows its switch', 0x1C, `return shown === 'rumble';`);
   await check('a camera sees a picture, and lets go of it', 0xFC, `
@@ -1569,7 +1585,7 @@ async function soundChecks(url) {
         return connect.call(this, to, ...rest);
       };` });
     await browser.send('Page.navigate', { url });
-    await new Promise(r => setTimeout(r, 1500));
+    await started(browser.send);
     const told = await inPage(browser.send, `$('test-system').click(); await sleep(2500);
       return !$('sound-badge').hidden && $('sound-badge').textContent.includes('Click');`);
     for (const type of ['mousePressed', 'mouseReleased'])
@@ -1595,7 +1611,7 @@ async function inBrowser(url, section) {
     // The tests must not play sound (--mute-audio) or take a connected gamepad.
     await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: NO_PADS });
     await browser.send('Page.navigate', { url });
-    await new Promise(r => setTimeout(r, 1500));
+    await started(browser.send);
     return await section(browser.send);
   } finally { await browser.close(); }
 }
@@ -1619,8 +1635,12 @@ async function diskChecks(send) {
   };
   await check('a disk without its BIOS says what it needs', `
     $('mute').checked || $('mute').click();
-    give('file', disk, 'made up.fds'); await sleep(900);
-    return said().includes('need a BIOS file') && $('extras').hidden;`);
+    give('file', disk, 'made up.fds');
+    const from = performance.now(), late = () => performance.now() - from;
+    while (!said().includes('need a BIOS file') && late() < 8000) await sleep(50);
+    if (!said().includes('need a BIOS file') || !$('extras').hidden)
+      throw new Error('after ' + Math.round(late()) + ' ms: ' + said());
+    return true;`);
   await check('the disk system takes its BIOS, and the NES asks for none', `
     give('bios-file-fds', bytes('${bios}'), 'made.bios'); await sleep(600);
     return !$('bios-file-nes') && said().includes('made.bios');`);
@@ -1645,6 +1665,79 @@ async function diskChecks(send) {
   return results;
 }
 
+// The link cable: a second game beside the first, each with its own picture,
+// buttons and save.
+async function linkChecks(send) {
+  const results = [], base64 = b => Buffer.from(b).toString('base64');
+  const check = async (label, body) => {
+    try {
+      results.push([label, await inPage(send, `
+        const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+        const one = bytes('${base64(linkedGame(0x35, 0x81, false, true))}'),
+          two = bytes('${base64(linkedGame(0x94, 0x80, false, true))}');
+        const give = async (id, data, name) => {
+          const dt = new DataTransfer(); dt.items.add(new File([data], name));
+          $(id).files = dt.files; $(id).dispatchEvent(new Event('change'));
+          await sleep(1000);
+        };
+        const said = () => $('status').textContent, note = () => $('link-note').textContent;
+        // Every save in the storage, by key, and its first byte.
+        const kept = async () => {
+          const db = await new Promise(r => {
+            const q = indexedDB.open('multi-emu');
+            q.onsuccess = () => r(q.result);
+          });
+          const s = db.transaction('saves').objectStore('saves'), out = {};
+          const all = q => new Promise(r => { q.onsuccess = () => r(q.result); });
+          const [keys, records] = await Promise.all([all(s.getAllKeys()), all(s.getAll())]);
+          db.close();
+          keys.forEach((k, i) => { out[k] = records[i].bytes[0]; });
+          return out;
+        };
+        const want = (what, ok) => { if (!ok) throw new Error(what + ': ' + said()); };
+        ${body}`) === true]);
+    } catch (err) { results.push([`${label}: ${err.message.split('\n')[0]}`, false]); }
+  };
+  await check('a second game is linked, and what each sends reaches the other\'s save', `
+    $('mute').checked || $('mute').click();
+    await give('file', one, 'one.gb');
+    want('offered', !$('extras').hidden && !$('extras-link').hidden && $('link-out').hidden);
+    await give('link-file', two, 'two.gb');
+    want('linked', said().includes('two.gb is linked') && note().includes('first game'));
+    await sleep(3500);
+    const saves = Object.values(await kept()).sort().join();
+    want('saves ' + saves, saves === [0x35, 0x94].sort().join());
+    return true;`);
+  await check('F9 changes the game the player controls, and states wait', `
+    key(window, 'F9'); key(window, 'F9', 'keyup');
+    want('changed', said().includes('You control two') && note().includes('second game'));
+    $('state-save').click(); await sleep(200);
+    want('states', said().includes("don't work while the link cable is in"));
+    return true;`);
+  await check('unplugged, the first game goes on alone', `
+    $('link-out').click(); await sleep(600);
+    want('out', said().includes('cable is out') && $('link-out').hidden);
+    $('state-save').click(); await sleep(400);
+    want('states again', said().includes('Saved state'));
+    return true;`);
+  await check('a second copy of the same game has a save of its own', `
+    const before = Object.keys(await kept()).length;
+    await give('link-file', one, 'one.gb');
+    want('a copy', note().includes('second copy'));
+    await sleep(3500); $('close-game').click(); await sleep(600);
+    const keys = Object.keys(await kept());
+    want('its key ' + keys.length, keys.length === before + 1 &&
+      keys.filter(k => k.endsWith(':2')).length === 1);
+    return true;`);
+  await check('a game for another console is refused, and the first stays', `
+    await give('file', one, 'one.gb');
+    const nes = new Uint8Array(16 + 16384 + 8192); nes.set([0x4E, 0x45, 0x53, 0x1A, 1, 1]);
+    await give('link-file', nes, 'other.nes');
+    return said().includes('two games for the same console') && $('link-out').hidden &&
+      $('game-title').textContent.includes('one.gb');`);
+  return results;
+}
+
 // The checks listed at the top, one after another in one page.
 async function pageChecks(send) {
   const results = [];
@@ -1657,7 +1750,9 @@ async function pageChecks(send) {
 }
 
 // The sections don't need each other, so they run side by side. A section that
-// breaks off counts as one failure; the others still finish.
+// breaks off counts as one failure; the others still finish. linkChecks waits
+// for the short diskChecks: with more browsers at once the waits in the checks
+// are too short.
 const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockChecks, extrasChecks,
   menuChecks, touchChecks, diskChecks];
 async function checkBuild(target) {
@@ -1666,11 +1761,14 @@ async function checkBuild(target) {
   if (!existsSync(join(dir, page)))
     return { text: `SKIP ${target}: ${page} not built (run ./build.sh)`, failed: 0 };
   const server = await serve(dir), url = `http://127.0.0.1:${server.address().port}/${page}`;
-  const done = await Promise.allSettled([...SECTIONS.map(s => inBrowser(url, s)),
-    soundChecks(url)]);
+  const runs = [...SECTIONS.map(s => inBrowser(url, s)), soundChecks(url)];
+  const link = () => inBrowser(url, linkChecks);
+  runs.push(runs[SECTIONS.indexOf(diskChecks)].then(link, link));
+  const done = await Promise.allSettled(runs);
   server.close();
   const results = done.flatMap((d, i) => d.status === 'fulfilled' ? d.value
-    : [[`${SECTIONS[i]?.name ?? 'soundChecks'} broke off: ${d.reason?.stack ?? d.reason}`, false]]);
+    : [[`${[...SECTIONS, soundChecks, linkChecks][i].name} broke off: ` +
+      `${d.reason?.stack ?? d.reason}`, false]]);
   return { text: [`== ${target}/${page}`,
     ...results.map(([label, ok]) => `${ok ? 'pass' : 'FAIL'}  ${label}`)].join('\n'),
     failed: results.filter(([, ok]) => !ok).length };

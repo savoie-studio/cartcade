@@ -62,8 +62,12 @@ u8 gb_debug_snapshot[6];
  *   gb_tilt_x gb_tilt_y gb_camera_image
  *                          sensor input the host sets before a frame
  *   gb_clock_held          a host setting, for fast forward
+ *   link_on link_until link_base frame_open link_due link_out
+ *                          the link cable and the turns two consoles take;
+ *                          no states are made while it is in
  * GB_STATE_EXCLUDED: gb_mbc6_mem gb_tilt_x gb_tilt_y gb_camera_image cart_rumble
  *   gb_clock_held
+ *   link_on link_until link_base frame_open link_due link_out
  *   gb_rom gb_header gb_rom_size gb_rom_banks rom_buf rom_hash
  *   cart_mbc cart_cgb cart_battery cart_rtc cart_multicart cart_ram_bytes
  *   loaded save_size state_buf state_new state_max save_scratch message pending_input
@@ -421,14 +425,10 @@ static u8 gb_buttons(u32 b) {
     return out;
 }
 
-/* One frame ends when V-Blank starts. With the screen off there is no
- * V-Blank, so a frame is then a fixed 70,224 dots. */
-EMU_EXPORT void emu_run_frame(void) {
-    if (!loaded) return;
-    {
-        u32 i;
-        for (i = 0; i < 4; i++) sgb_players_buttons[i] = gb_buttons(pending_input[i]);
-    }
+/* Sets out on a frame: the buttons, and what counts from its start. */
+void gb_frame_begin(void) {
+    u32 i;
+    for (i = 0; i < 4; i++) sgb_players_buttons[i] = gb_buttons(pending_input[i]);
     gb_set_buttons(gb_buttons(pending_input[0]));
     gb_audio_frames = 0;
     g.frame_done = 0;
@@ -436,14 +436,28 @@ EMU_EXPORT void emu_run_frame(void) {
     g.rumble_dots = 0;
     ppu_frame_begin();
     rom_map_clear();                    /* a state may have been loaded */
-    while (!g.frame_done) {
-        cpu_step();
-        if (!(g.lcdc & 0x80) && g.frame_dots >= GB_DOTS_PER_FRAME) break;
-        if (g.frame_dots >= 2 * GB_DOTS_PER_FRAME) break;
-    }
+}
+
+/* One frame ends when V-Blank starts. With the screen off there is no
+ * V-Blank, so a frame is then a fixed 70,224 dots. */
+u32 gb_frame_over(void) {
+    if (g.frame_done) return 1;
+    if (!(g.lcdc & 0x80) && g.frame_dots >= GB_DOTS_PER_FRAME) return 1;
+    return g.frame_dots >= 2 * GB_DOTS_PER_FRAME;
+}
+
+/* Finishes the frame's sound and picture. */
+void gb_frame_end(void) {
     time_settle();
     apu_sync();
     if (gm.sgb) sgb_frame_end();
+}
+
+EMU_EXPORT void emu_run_frame(void) {
+    if (!loaded) return;
+    gb_frame_begin();
+    do cpu_step(); while (!gb_frame_over());
+    gb_frame_end();
 }
 
 EMU_EXPORT u8  *emu_video_buffer(void) { return gm.sgb ? sgb_framebuffer : gb_framebuffer; }

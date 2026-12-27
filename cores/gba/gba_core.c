@@ -35,6 +35,10 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  *   gba_light gba_tilt_x gba_tilt_y gba_spin
  *                          the host's sensor input
  *   gba_clock_held         a host setting, for fast forward
+ *   link_end link_until link_base frame_open link_busy link_from link_to
+ *   link_due link_out link_seen
+ *                          the link cable and the turns two consoles take;
+ *                          no states are made while it is in
  *   loaded state_buf state_new state_max save_scratch pending_input
  *                          adapter bookkeeping, buffers, and input the host
  *                          sets before every frame
@@ -58,6 +62,8 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  *   debug_regs             test-tool output only
  * GBA_STATE_EXCLUDED: gba_rom gba_rom_size gba_rom_mask rom_buf rom_hash
  *   normal_speed gba_clock_held
+ *   link_end link_until link_base frame_open link_busy link_from link_to
+ *   link_due link_out link_seen
  *   cart_locked cart_prints gba_bios gba_bios_real bios_buf bios_sum sin_table
  *   cart_save_type cart_gpio gba_light gba_tilt_x gba_tilt_y gba_spin redraw_from
  *   loaded state_buf state_new state_max save_scratch pending_input
@@ -247,10 +253,8 @@ EMU_EXPORT void emu_set_overclock(u32 percent) {
     oc_percent = percent < 100 || normal_speed ? 100 : percent > 400 ? 400 : percent;
 }
 
-/* A frame ends when V-Blank starts (or after two frames' time, if the
- * game has stopped the CPU for good). */
-EMU_EXPORT void emu_run_frame(void) {
-    if (!loaded) return;
+/* Sets out on a frame: the buttons, and what counts from its start. */
+void gba_frame_begin(void) {
     g.keys = gba_buttons(pending_input);
     keypad_check();
     gba_audio_frames = 0;
@@ -261,15 +265,28 @@ EMU_EXPORT void emu_run_frame(void) {
     wait_table();                       /* a state may have been loaded */
     loop_seen = 1;
     time_plan();
-    while (!g.frame_done && g.cycles_run < 2 * GBA_FRAME_CYCLES) {
-        cpu_step();
-        /* Without the BIOS the game starts at line 126, so the first V-Blank
-           comes 34 lines in: run on to the next one, as every frame is about
-           a frame long. */
-        if (g.frame_done && g.cycles_run < GBA_FRAME_CYCLES / 2) g.frame_done = 0;
-    }
+}
+
+/* A frame ends when V-Blank starts (or after two frames' time, if the
+ * game has stopped the CPU for good). Without the BIOS the game starts at line
+ * 126, so the first V-Blank comes 34 lines in: that one runs on to the next,
+ * as every frame is about a frame long. */
+u32 gba_frame_over(void) {
+    if (g.frame_done && g.cycles_run < GBA_FRAME_CYCLES / 2) g.frame_done = 0;
+    return g.frame_done || g.cycles_run >= 2 * GBA_FRAME_CYCLES;
+}
+
+/* Finishes the frame's sound. */
+void gba_frame_end(void) {
     time_sync();
     apu_sync();
+}
+
+EMU_EXPORT void emu_run_frame(void) {
+    if (!loaded) return;
+    gba_frame_begin();
+    do cpu_step(); while (!gba_frame_over());
+    gba_frame_end();
 }
 
 EMU_EXPORT u8  *emu_video_buffer(void) { return gba_framebuffer; }
