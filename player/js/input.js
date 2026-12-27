@@ -23,8 +23,14 @@ const N64_LABELS = { UP: 'D-pad up', DOWN: 'D-pad down', LEFT: 'D-pad left', RIG
 const VB_LABELS = { UP: 'Left pad up', DOWN: 'Left pad down', LEFT: 'Left pad left',
   RIGHT: 'Left pad right', CUP: 'Right pad up', CDOWN: 'Right pad down', CLEFT: 'Right pad left',
   CRIGHT: 'Right pad right' };
+// Games with a button for each thumb use A for the right one; those with two
+// for each have the right hand's on X and B.
+const GW_LABELS = { UP: 'Up (left hand)', DOWN: 'Down (left hand)', A: 'Action, or right button',
+  B: 'Action, or down (right hand)', X: 'Up (right hand)', CUP: 'Up (right hand)',
+  CDOWN: 'Down (right hand)', START: 'Game A', SELECT: 'Game B', L: 'Time', R: 'Alarm' };
+const OWN_LABELS = { n64: N64_LABELS, vb: VB_LABELS, gw: GW_LABELS };
 export function buttonLabel(name, systemId) {
-  const own = systemId === 'n64' ? N64_LABELS : systemId === 'vb' ? VB_LABELS : {};
+  const own = OWN_LABELS[systemId] ?? {};
   return own[name] ?? BUTTON_LABELS[name];
 }
 const DIRECTIONS = BUTTONS.slice(0, 4);
@@ -81,9 +87,13 @@ const VB_RIGHT_KEYS = Object.fromEntries(['CUP', 'CDOWN', 'CLEFT', 'CRIGHT']
 const VB_GAMEPAD = { ...DEFAULT_GAMEPAD, X: [], Y: [],
   CUP: ['axis:3:-'], CDOWN: ['axis:3:+'], CLEFT: ['axis:2:-'], CRIGHT: ['axis:2:+'],
   L: ['btn:4', 'btn:6'], R: ['btn:5', 'btn:7'] };
+// On a Game & Watch only up and down of these are used.
+const GW_KEYBOARD = { ...DEFAULT_KEYBOARD, CUP: ['key:KeyI'], CDOWN: ['key:KeyK'] };
+const GW_GAMEPAD = { ...DEFAULT_GAMEPAD, CUP: ['axis:3:-'], CDOWN: ['axis:3:+'] };
 const OWN_DEFAULTS = {
   n64: [N64_KEYBOARD, N64_GAMEPAD],
   vb: [{ ...DEFAULT_KEYBOARD, ...VB_RIGHT_KEYS }, VB_GAMEPAD],
+  gw: [GW_KEYBOARD, GW_GAMEPAD],
 };
 
 export function padKey(pad) { return 'pad:' + pad.id; }

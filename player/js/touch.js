@@ -15,6 +15,7 @@ const DIAGONAL = 0.42;        // how far off an axis is a diagonal
 const PAD_NAMES = new Set(['UP', 'DOWN', 'LEFT', 'RIGHT']);
 const LABEL = { START: 'Start', SELECT: 'Select',
   CUP: '▲', CDOWN: '▼', CLEFT: '◀', CRIGHT: '▶' };
+const GW_LABEL = { START: 'Game A', SELECT: 'Game B', L: 'Time', R: 'Alarm' };
 const SPOKEN = { CUP: 'C up', CDOWN: 'C down', CLEFT: 'C left', CRIGHT: 'C right' };
 
 // The directions of the D-pad under a point, from its middle, in half-widths.
@@ -66,7 +67,8 @@ export class TouchPad {
       const el = document.createElement('div');
       el.className = `tp-button ${className} tp-${name.toLowerCase()}`;
       el.dataset.button = name;
-      el.textContent = n64 && name === 'X' ? 'Z' : LABEL[name] ?? name;
+      el.textContent = n64 && name === 'X' ? 'Z'
+        : (systemId === 'gw' && GW_LABEL[name]) || (LABEL[name] ?? name);
       if (SPOKEN[name]) el.setAttribute('aria-label', SPOKEN[name]);
       return el;
     };

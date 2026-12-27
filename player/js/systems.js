@@ -82,6 +82,9 @@ export const SYSTEMS = [
   // Two pictures, one for each eye (the view is chosen in the settings), and
   // two D-pads: the right one uses the C buttons' places.
   { id: 'vb', name: 'Virtual Boy', extensions: ['vb', 'vboy'], core: 'cores/vb.wasm' },
+  // Always a ZIP (see rom.js): the chip's program and drawings of its screen.
+  // The printed background and case come from an artwork ZIP (gw.js).
+  { id: 'gw', name: 'Game & Watch', extensions: [], core: 'cores/gw.wasm' },
   // Its optional BIOS is any file starting with "TBIO": it exists so the
   // player's BIOS handling can be checked.
   { id: 'test', name: 'Test system', extensions: ['test'], core: 'cores/test.wasm',

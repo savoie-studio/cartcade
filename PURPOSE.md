@@ -2,7 +2,7 @@
 
 ## Summary
 
-MULTI_EMU is a multi-system game emulator. It runs in a browser, works offline, and plays NES, Famicom Disk System, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo and Virtual Boy games, with Nintendo 64 on trial. Every system plugs into one shared player, so save states, in-game saves, controller mapping, and visual and audio filters work the same way everywhere. Each system has to pass a defined list of test programs and games. No games or BIOS files are included.
+MULTI_EMU is a multi-system game emulator. It runs in a browser, works offline, and plays NES, Famicom Disk System, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo, Virtual Boy and Game & Watch games, with Nintendo 64 on trial. Every system plugs into one shared player, so save states, in-game saves, controller mapping, and visual and audio filters work the same way everywhere. Each system has to pass a defined list of test programs and games. No games or BIOS files are included.
 
 It continues the work begun in NES_EMU, an earlier, unpublished NES emulator written in C, compiled to WebAssembly and run in a browser player.
 
@@ -17,6 +17,7 @@ It continues the work begun in NES_EMU, an earlier, unpublished NES emulator wri
 | Game Boy Advance (GBA) | In scope | Has a BIOS: Nintendo's startup code is copyrighted and can't be included, so the core has its own replacement and games run without a BIOS file. Users can add their own copy to see the boot screen. There are three kinds of save memory, and each game's has to be detected. |
 | Super Nintendo (SNES) | In scope | Most games with extra chips in the cartridge run too. Some of those chips need data copied from real hardware, which the user supplies. |
 | Virtual Boy | In scope | Two pictures, one for each eye, which the player shows flat, for red and cyan glasses, or side by side. Needs no BIOS. |
+| Game & Watch | In scope | The units from 1980 to 1991. The screen is a drawing, with the printed background and case from an artwork file of the user's own. |
 | Nintendo 64 (N64) | On trial | Its picture is drawn by the processor, not the graphics card, so states and tests stay exact. |
 | Nintendo DS (NDS) | Stretch goal | Considered only after SNES is done. It needs the console's own BIOS and firmware, and may run too slowly in a browser. |
 | Nintendo 3DS | Out of scope | 3DS games are encrypted, so they need decryption keys taken from the user's own console, which is legally risky. It's also too heavy to run in a browser. |

@@ -30,6 +30,16 @@ export const CORE_INFO = {
       "Direct B"
     ]
   },
+  "cores/gw.wasm": {
+    "system_id": "gw",
+    "core_version": "1.0.0",
+    "bios": 0,
+    "buttons": 16255,
+    "ports": 2,
+    "channels": [
+      "Speaker"
+    ]
+  },
   "cores/n64.wasm": {
     "system_id": "n64",
     "core_version": "0.1.0",

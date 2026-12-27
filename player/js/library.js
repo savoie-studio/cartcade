@@ -9,7 +9,7 @@
 // (the browser asks again for permission to read it); elsewhere, the files of
 // a folder picked with a file input, which last until the page is closed.
 import { extensionOf } from './systems.js';
-import { MAX_ROM_BYTES } from './rom.js';
+import { MAX_ROM_BYTES, findGwGame } from './rom.js';
 
 // The kinds of game the library shows, in order. Game Boy Color is its own
 // kind here, though one core runs both.
@@ -22,6 +22,7 @@ export const KINDS = [
   { id: 'snes', name: 'Super Nintendo' },
   { id: 'n64', name: 'Nintendo 64' },
   { id: 'vb', name: 'Virtual Boy' },
+  { id: 'gw', name: 'Game & Watch' },
 ];
 
 const KIND_BY_EXT = {
@@ -92,16 +93,19 @@ async function identifyZip(file) {
   const cd = new Uint8Array(await file.slice(cdAt, cdAt + cdSize).arrayBuffer());
   const d = new DataView(cd.buffer);
   let best = null;
+  const entries = [];
   for (let i = 0, p = 0; i < count && p + 46 <= cd.length; i++) {
     if (d.getUint32(p, true) !== 0x02014b50) return null;
     const size = d.getUint32(p + 24, true), nlen = d.getUint16(p + 28, true);
     const name = new TextDecoder().decode(cd.subarray(p + 46, p + 46 + nlen));
     p += 46 + nlen + d.getUint16(p + 30, true) + d.getUint16(p + 32, true);
+    entries.push({ name, size });
     const base = name.split('/').pop();
     if (name.endsWith('/') || name.startsWith('__MACOSX/') || junk(base) ||
       !(extensionOf(base) in KIND_BY_EXT)) continue;
     if (!best || size > best.size) best = { size, kind: KIND_BY_EXT[extensionOf(base)] };
   }
+  if (findGwGame(entries)?.program) return 'gw';
   return best && best.size <= MAX_ROM_BYTES ? best.kind : null;
 }
 

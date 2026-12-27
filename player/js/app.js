@@ -4,8 +4,9 @@
 import { Core, BIOS, tagState, stateForGame, untagState } from './core.js';
 import { SYSTEMS, systemById, GB_MODELS, NES_REGIONS, nesRegion, VB_VIEWS,
   VB_COLORS } from './systems.js';
+import { GW_VIEWS, gwPicture } from './gw.js';
 import { CORE_INFO } from './cores.js';
-import { readGameFile, hashBytes } from './rom.js';
+import { readGameFile, hashBytes, listZip, isGwArtwork } from './rom.js';
 import { saves, states, biosFiles, library, cheats, loadSettings, saveSettings, download, eraseAll,
   everything, recent } from './storage.js';
 import { writeBackup, readBackup } from './backup.js';
@@ -40,7 +41,7 @@ const DEFAULTS = {
   diskAuto: true,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
-  fastMute: false, vbView: 0, vbColor: 'ff0000',
+  fastMute: false, vbView: 0, vbColor: 'ff0000', gwView: 0,
 };
 // Fast forward's speeds, in times normal.
 const FAST_MIN = 2, FAST_MAX = 10;
@@ -107,12 +108,14 @@ function fail(err) {
 
 // ------------------------------------------------------------ loading
 // Opens a file the user picked, dropped, or chose in the library (then `from`
-// is its place there).
-async function openFile(file, from = null) {
+// is its place there, and `beside` reads another file from the same folder).
+async function openFile(file, from = null, beside = null) {
   if (loading) return;
   loading = true;
   try {
+    if (session?.gw && await takeGwArtwork(file)) return;
     const game = await readGameFile(file);
+    if (game.gw) game.gw.artwork = await beside?.(`artwork/${file.name}`) ?? null;
     if (!game.system.core) throw new Error(`${game.system.name} games aren't supported yet.`);
     await startGame({ ...game, from });
   } catch (err) {
@@ -125,7 +128,7 @@ async function openFile(file, from = null) {
 // Starts a game: a new core with its BIOS, console and ROM, then the stored
 // save, then everything the settings and the panel have to add. The game before
 // it is closed only once this one has loaded.
-async function startGame({ name, bytes, system, from }) {
+async function startGame({ name, bytes, system, from, gw = null }) {
   let core = await Core.create(system.core);
   const bios = await loadBios(core, system);
   core = bios.core;
@@ -136,6 +139,10 @@ async function startGame({ name, bytes, system, from }) {
   };
   setRegion();
   core.loadRom(bytes);
+  if (gw) {
+    status(`Drawing ${splitName(name).title}…`);
+    await drawGw(core, Object.assign(gw, { program: bytes }));
+  }
   const hash = await hashBytes(bytes);
   const gameKey = `${core.info.system_id}:${hash}`;
 
@@ -170,7 +177,7 @@ async function startGame({ name, bytes, system, from }) {
     lastSave = core.saveRam();
   }
 
-  session = { core, system, name, from, gameKey, hash, lastSave, undo: null, clockAt,
+  session = { core, system, name, from, gw, gameKey, hash, lastSave, undo: null, clockAt,
     ports: core.info.ports, setRegion,
     lcdFor: () => system.lcdColors?.(bytes, settings.gbModel) ?? null,
     saveFailed: false, saveUnread, carts: [null, null, null, null] };
@@ -190,6 +197,7 @@ async function startGame({ name, bytes, system, from }) {
   }
   applyPaks();
   if (!$('library').hidden) { lib.pausedGame = false; showLibrary(false); }
+  if (gw?.note) saveNote += gw.note + ' ';
   input.systemId = core.info.system_id;
   video.aspect = core.info.par_num / core.info.par_den;
   paused = false;
@@ -208,6 +216,48 @@ async function startGame({ name, bytes, system, from }) {
   renderControls();
   renderChannels();
   refreshSlots();
+}
+
+// Gives the core a Game & Watch game's picture. gw: { program, drawings,
+// across } (readGwGame), artwork: a file or null; gets a note for the user. The
+// game plays without its artwork, and even without its picture.
+async function drawGw(core, gw) {
+  const use = async file => {
+    const zip = file && new Uint8Array(await file.arrayBuffer());
+    const { bytes, artwork } = await gwPicture(gw, zip, settings.gwView);
+    core.setPicture(bytes);
+    return artwork;
+  };
+  try {
+    gw.note = await use(gw.artwork) || settings.gwView === 2 ? ''
+      : 'No artwork for this game: see System, Game & Watch.';
+  } catch (err) {
+    console.error(err);
+    gw.note = `Its artwork couldn't be used: ${err.message}`;
+    try { await use(null); } catch (e) { gw.note = `Its picture couldn't be drawn: ${e.message}`; }
+  }
+}
+
+// Draws it again, after a change of the view or the artwork.
+async function redrawGw() {
+  const s = session;
+  if (!s?.gw) return;
+  await drawGw(s.core, s.gw);
+  if (s !== session) return;
+  video.draw(s.core.video());
+  updateUi();
+}
+
+// If a file opened while a Game & Watch game runs is artwork, puts it on.
+async function takeGwArtwork(file) {
+  if (!/\.zip$/i.test(file.name)) return false;
+  let entries;
+  try { entries = listZip(new Uint8Array(await file.arrayBuffer())); } catch { return false; }
+  if (!isGwArtwork(entries)) return false;
+  session.gw.artwork = file;
+  await redrawGw();
+  status(session.gw.note || `Artwork on: ${file.name}.`, session.gw.note ? 'error' : 'ok');
+  return true;
 }
 
 // Whether a system takes a BIOS, which with a core for two systems differs.
@@ -1141,11 +1191,16 @@ function applyScreen() {
   $('lcd-note').textContent = lcd ? '' : 'For Game Boy Color and Game Boy Advance games.';
   // A handheld's screen showed every line, so nothing of those is cut.
   $('trim-edges').disabled = !settings.integerScale || handheld;
-  if (gl) video.filter = handheld ? settings.handheldFilter : settings.filter;
+  // A Game & Watch's picture is a drawing with far more dots than any screen
+  // of the time, so the filters that show a screen's dots have no place.
+  const drawing = id === 'gw';
+  if (gl) video.filter = drawing ? 'smooth' : handheld ? settings.handheldFilter : settings.filter;
+  video.integerScale = settings.integerScale && !drawing;
   video.lcdColors = lcd && box.checked ? lcd : null;
   video.trim = wired && settings.trimEdges;
-  // The Virtual Boy's lights are as quick as they come.
-  video.ghosting = handheld && id !== 'vb' && settings.ghosting;
+  // The Virtual Boy's lights are as quick as they come, and the Game & Watch
+  // core does its own slow screen.
+  video.ghosting = handheld && id !== 'vb' && !drawing && settings.ghosting;
   video.cable = wired && settings.tvCable !== 'off' ? { kind: settings.tvCable, system: id } : null;
   renderPreset('tv');
   renderPreset('handheld');
@@ -1158,7 +1213,7 @@ function applyScreen() {
 function chooseScreen() {
   const { id } = session.system;
   session.lcd = session.lcdFor();
-  session.handheld = id === 'gba' || id === 'vb' ||
+  session.handheld = id === 'gba' || id === 'vb' || id === 'gw' ||
     (id === 'gb' && (settings.gbModel !== 4 || !!session.lcd));
 }
 
@@ -1575,6 +1630,7 @@ function updateUi() {
   applyTouch();
   $('paused-badge').hidden = !(on && paused);
   $('placeholder').hidden = on;
+  $('gw-note').textContent = session?.gw?.note ?? '';
   $('game-title').textContent = on ? `${consoleName()} — ${session.name}` : '';
   $('now-playing').textContent = on ? splitName(session.name).title : '';
   $('screen').setAttribute('aria-label',
@@ -1609,9 +1665,9 @@ function initSettingsUi() {
   }
 
   const integer = $('integer-scale');
-  integer.checked = video.integerScale = settings.integerScale;
+  integer.checked = settings.integerScale;
   integer.onchange = () => {
-    video.integerScale = settings.integerScale = integer.checked;
+    settings.integerScale = integer.checked;
     persist();
     applyScreen();
   };
@@ -1741,6 +1797,16 @@ function initSettingsUi() {
     if (session?.system.id !== 'vb') return;
     session.core.setView(settings.vbView, parseInt(settings.vbColor, 16));
     video.draw(session.core.video());
+  };
+
+  const unit = $('gw-view');
+  unit.append(...GW_VIEWS.map((name, i) => new Option(name, i)));
+  unit.value = String(settings.gwView);
+  if (unit.selectedIndex < 0) unit.value = '0';
+  unit.onchange = () => {
+    settings.gwView = +unit.value;
+    persist();
+    redrawGw().catch(fail);
   };
 
   $('device2').onchange = () => {
@@ -2608,7 +2674,7 @@ const lib = { folders: [], files: new Map(), kind: 'all', shown: 0, list: [], pa
   pick: null };
 const LIB_PAGE = 300;
 const KIND_SHORT = { nes: 'NES', gb: 'GB', gbc: 'GBC', gba: 'GBA', snes: 'SNES', n64: 'N64',
-  vb: 'VB' };
+  vb: 'VB', gw: 'G&W' };
 const canPickFolder = typeof window.showDirectoryPicker === 'function';
 $('lib-add').hidden = !canPickFolder;
 $('lib-add-label').hidden = canPickFolder;
@@ -2871,13 +2937,13 @@ $('lib-list').addEventListener('scroll', ev => {
 
 // Reads a game from its folder and starts it, or puts it in a Transfer Pak.
 async function playFromLibrary(g) {
+  const f = g.folder, dir = g.path.slice(0, g.path.lastIndexOf('/') + 1);
+  const read = path => f.handle ? fileFromHandle(f.handle, path) : lib.files.get(f.id).get(path);
+  const beside = async path => { try { return await read(dir + path); } catch { return null; } };
   let file;
   try {
-    const f = g.folder;
-    if (f.handle) {
-      if (!await readable(f)) return;
-      file = await fileFromHandle(f.handle, g.path);
-    } else file = lib.files.get(f.id).get(g.path);
+    if (f.handle && !await readable(f)) return;
+    file = await read(g.path);
   } catch (err) {
     status(`${g.name} couldn't be read: it may have been moved or deleted. Rescan the folder.`,
       'error');
@@ -2890,7 +2956,7 @@ async function playFromLibrary(g) {
     return;
   }
   // Hides the library once the game starts.
-  await openFile(file, { folder: g.folder.name, path: g.path, name: g.name });
+  await openFile(file, { folder: g.folder.name, path: g.path, name: g.name }, beside);
 }
 
 // ------------------------------------------------------- the big menu

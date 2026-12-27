@@ -11,6 +11,8 @@
 import { samples } from './state_samples.mjs';
 import { buildRom as nintendo64 } from './n64_synthetic_rom.mjs';
 import { buildRom as virtualBoy } from './vb_synthetic_rom.mjs';
+import { buildRom as gameAndWatch } from './gw_synthetic_rom.mjs';
+import { writeZip } from '../player/js/backup.js';
 import { buildRom as pakCheck } from './n64_gbpak.mjs';
 import { makeBios, makeDisk } from './made_disk.mjs';
 import { spawn } from 'node:child_process';
@@ -40,6 +42,20 @@ if (!chrome) {
   console.log('SKIP player checks: no Chrome or Chromium found (set CHROME to its path)');
   process.exit(0);
 }
+
+// A made-up Game & Watch game with one segment (it is on in the test program),
+// and artwork for it: a green rectangle around the screen, as big again.
+const zipped = async files => new Uint8Array(await (await writeZip(Object.entries(files)
+  .map(([name, content]) => ({ name, bytes: new Uint8Array(Buffer.from(content)) }))))
+  .arrayBuffer());
+const GW_GAME = Buffer.from(await zipped({ 'xx-01': gameAndWatch('sm510'),
+  'xx.svg': '<svg viewBox="0 0 40 20"><rect width="20" height="20"><title>0.3.0</title></rect>' +
+    '</svg>' })).toString('base64');
+const GW_ART = Buffer.from(await zipped({ 'default.lay': '<mamelayout version="2">' +
+  '<element name="Case"><rect><color red="0" green="0.8" blue="0"/></rect></element>' +
+  '<view name="Unit Only"><element ref="Case"><bounds x="0" y="0" width="80" height="40"/>' +
+  '</element><screen index="0" blend="multiply"><bounds x="20" y="10" width="40" height="20"/>' +
+  '</screen></view></mamelayout>' })).toString('base64');
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
   '.wasm': 'application/wasm' };
@@ -670,6 +686,46 @@ async function dropChecks(send) {
         got.pad === '246' && got.dots.join() === '100,111,111,true,768,3,ffffff'))
         throw new Error(JSON.stringify(got));
       return true;`);
+    await check('a Game & Watch game: its buttons, and artwork opened while it runs', `
+      const drop = async (data, name) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], name));
+        $('stage').dispatchEvent(new DragEvent('drop',
+          { dataTransfer: dt, bubbles: true, cancelable: true }));
+        await sleep(1500);
+        return $('status').textContent;
+      };
+      const got = { early: await drop('${GW_ART}', 'art.zip') };
+      const kept = WebAssembly.instantiate; let e;
+      WebAssembly.instantiate = async (...x) => {
+        const r = await kept.apply(WebAssembly, x);
+        e = (r.instance || r).exports;
+        return r;
+      };
+      got.loaded = await drop('${GW_GAME}', 'made up.zip');
+      WebAssembly.instantiate = kept;
+      // the color at a place given in shares of the picture
+      const at = (x, y) => [...new Uint8Array(e.memory.buffer, e.emu_video_buffer() +
+        Math.floor(y * e.emu_video_height()) * e.emu_video_pitch() +
+        Math.floor(x * e.emu_video_width()) * 4, 3)];
+      got.rows = $('mapping').rows.length;
+      got.names = $('mapping').textContent.includes('Game A');
+      key(window, 'Enter'); await sleep(200);
+      got.pressed = new Uint8Array(e.memory.buffer)[e.emu_ram_find(0x1B)];
+      key(window, 'Enter', 'keyup');
+      got.bare = [at(0.25, 0.5).join(), at(0.75, 0.5)[0] > 150];
+      set('gw-view', '1'); await sleep(500);
+      got.note = $('gw-note').textContent.startsWith('No artwork');
+      got.art = await drop('${GW_ART}', 'art.zip');
+      got.unit = [at(0.05, 0.05), at(0.3, 0.5), at(0.7, 0.5)].map(c => c.join()).join(' ');
+      set('gw-view', '0'); await sleep(200);
+      $('close-game').click(); await sleep(300);
+      if (!(/Start the game first/.test(got.early) && got.rows === 13 && got.names &&
+        got.loaded.startsWith('Game & Watch: made up') && got.pressed === 4 && got.note &&
+        got.bare.join() === '0,0,0,true' && got.art === 'Artwork on: art.zip.' &&
+        got.unit === '0,204,0 0,0,0 0,204,0'))
+        throw new Error(JSON.stringify(got));
+      return true;`);
     await check('a Nintendo 64 game: its controls and stick, its paks, saves, states and cheats', `
       const rom = Uint8Array.from(atob('${Buffer.from(nintendo64()).toString('base64')}'),
         c => c.charCodeAt(0));
@@ -1041,7 +1097,7 @@ async function backupChecks(send) {
       light: 200,
       tvCable: 'composite', panelTab: 'system', touchButtons: 'off',
       ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6,
-      fastMute: true, vbView: 2, vbColor: 'ffffff',
+      fastMute: true, vbView: 2, vbColor: 'ffffff', gwView: 1,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
       n64Paks: { 'n64:made-up': 'rumble' },

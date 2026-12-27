@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { ROM_NAMES, buildRom } from './nes_synthetic_roms.mjs';
 import { buildRom as nintendo64 } from './n64_synthetic_rom.mjs';
 import { buildRom as virtualBoy } from './vb_synthetic_rom.mjs';
+import { buildRom as gameAndWatch } from './gw_synthetic_rom.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -69,4 +70,6 @@ export const samples = () => [
   { name: 'snes', core: 'snes', rom: superNintendo() },
   { name: 'n64', core: 'n64', rom: nintendo64(), counts: true },
   { name: 'vb', core: 'vb', rom: virtualBoy(), counts: true },
+  { name: 'gw-sm5a', core: 'gw', rom: gameAndWatch('sm5a') },
+  { name: 'gw-sm511', core: 'gw', rom: gameAndWatch('sm511') },
 ];

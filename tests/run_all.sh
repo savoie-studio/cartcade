@@ -258,6 +258,21 @@ virtual_boy() {
   node tests/cheats.mjs player/cores/vb.wasm "$ROMS/synthetic.vb" | tail -n +2
 }
 
+# Game & Watch.
+game_and_watch() {
+  echo "== Game & Watch: save-state coverage"
+  python3 tests/gw_state_coverage.py
+  echo
+  echo "== Game & Watch: test programs, picture, core contract and cheats"
+  node tests/gw_synthetic_rom.mjs
+  node tests/gw_picture.mjs
+  for chip in sm5a sm510 sm511; do
+    node tests/gw_synthetic_rom.mjs --rom $chip "$ROMS/$chip.bin"
+    node tests/core_contract.mjs player/cores/gw.wasm "$ROMS/$chip.bin" | tail -1
+    node tests/cheats.mjs player/cores/gw.wasm "$ROMS/$chip.bin" | tail -n +2
+  done
+}
+
 # Builds rearranged copies of the cores to load earlier states in.
 old_states() {
   echo "== Save states from earlier versions and in changed cores"
@@ -279,7 +294,8 @@ start() {
 ./build.sh
 
 ALL=(sound test_system nes_contract browser nes_programs game_boy game_boy_advance
-  super_nintendo nintendo_64 virtual_boy old_states)
+  super_nintendo nintendo_64 virtual_boy
+  game_and_watch old_states)
 for group in "${ALL[@]}"; do start "$group"; done
 
 # Every group finishes and shows its output, in the order above.

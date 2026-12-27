@@ -1,0 +1,46 @@
+version 1
+[GW  ]
+2008
+u2 0 pc
+u2*2 2 stack
+u1 6 acc
+u1 7 carry
+u1 8 bl
+u1 9 bm
+u1 10 op
+u1 11 high_ram
+u1 12 skip
+u1 13 halted
+u1 14 wait
+u1 15 clock_div
+u2 16 divider
+u1 18 second
+u1 19 r
+u1 20 w
+u1 21 s
+u1 22 l
+u1 23 x
+u1 24 y
+u1 25 bp
+u1 26 bleeder
+u1*9 27 out
+u1*9 36 out_next
+u1 45 mx
+u1 46 cb
+u1 47 in_sub
+u1 48 melody_on
+u1 49 melody_end
+u1 50 melody_at
+u1 51 melody_step
+u1 52 melody_phase
+u1 53 melody_count
+u1*128 54 ram
+u2*256 182 level
+u1 694 sound_level
+u4 696 sound.at
+u4 700 sound.step
+u4 704 sound.place
+u4 708 sound.started
+f4*2 712 sound.sum
+f4*2 720 sound.base
+f4*320 728 sound.past

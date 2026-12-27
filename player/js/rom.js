@@ -1,11 +1,12 @@
 // rom.js — reads a game file the user picked, including from a ZIP, and
 // identifies it. Files never leave the browser.
-import { systemForFile, extensionOf } from './systems.js';
+import { systemForFile, systemById, extensionOf } from './systems.js';
 
 export const MAX_ROM_BYTES = 64 * 1024 * 1024;
 const MAX_ZIP_BYTES = 256 * 1024 * 1024;
 
-// Returns { name, bytes, system } or throws a readable Error.
+// Returns { name, bytes, system } or throws a readable Error. A Game & Watch
+// game has its screen's drawings in `gw` too.
 export async function readGameFile(file) {
   if (extensionOf(file.name) === 'zip') return readFromZip(file);
   if (file.size > MAX_ROM_BYTES) throw new Error('That file is too large to be a game.');
@@ -20,7 +21,12 @@ async function readFromZip(file) {
   const zip = new Uint8Array(await file.arrayBuffer());
   // macOS adds __MACOSX/._name copies (a few hundred bytes of file details)
   // with the game's own extension: skip them, and take the largest file.
-  const entries = listZip(zip).filter(e => !e.name.endsWith('/') && systemForFile(e.name) &&
+  const all = listZip(zip), watch = findGwGame(all);
+  if (watch) return { name: file.name, system: systemById('gw'), ...await readGwGame(zip, watch) };
+  if (isGwArtwork(all))
+    throw new Error('This ZIP is the artwork of a Game & Watch game. Start the game first, then ' +
+      'open this again.');
+  const entries = all.filter(e => !e.name.endsWith('/') && systemForFile(e.name) &&
     !e.name.startsWith('__MACOSX/') && !e.name.split('/').pop().startsWith('._'));
   if (!entries.length) throw new Error('The ZIP has no recognized game file.');
   if (entries.length > 1) entries.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
@@ -29,6 +35,45 @@ async function readFromZip(file) {
   const bytes = await extract(zip, entry);
   const name = entry.name.split('/').pop();
   return { name, bytes, system: systemForFile(name) };
+}
+
+// ---- Game & Watch ----
+
+// These come as a ZIP with the chip's program, for some the memory with its
+// tunes, and a drawing (SVG) of each screen. The files have no extension of
+// their own, so the sizes tell.
+const GW_PROGRAMS = [1856, 4096], GW_TUNES = 256;
+export const GW_ARTWORK = 'default.lay';     // the file every artwork ZIP has
+
+// The program and drawings in a list of a ZIP's entries ({ name, size }), or
+// null if it isn't such a game. Folders inside hold other versions of it.
+export function findGwGame(entries) {
+  const files = entries.filter(e => !e.name.includes('/') && !e.name.startsWith('._'));
+  const drawings = files.filter(e => extensionOf(e.name) === 'svg');
+  if (!drawings.length) return null;
+  // With two screens, the top or left one is first.
+  const second = e => /_(bottom|right)\./i.test(e.name);
+  drawings.sort((a, b) => second(a) - second(b));
+  return { drawings,
+    program: files.find(e => GW_PROGRAMS.includes(e.size) &&
+      !['svg', 'melody', 'txt'].includes(extensionOf(e.name))),
+    tunes: files.find(e => extensionOf(e.name) === 'melody' && e.size === GW_TUNES) };
+}
+
+export const isGwArtwork = entries => entries.some(e => e.name === GW_ARTWORK);
+
+// Reads such a game: what the core loads, and the drawings as text.
+export async function readGwGame(zip, found) {
+  if (!found.program)
+    throw new Error('This ZIP has a Game & Watch screen but no program the player can run. The ' +
+      'units from 2020 and 2021 are a different machine.');
+  const parts = [await extract(zip, found.program)];
+  if (found.tunes) parts.push(await extract(zip, found.tunes));
+  const drawings = [];
+  for (const e of found.drawings)
+    drawings.push(new TextDecoder().decode(await extract(zip, e)));
+  return { bytes: new Uint8Array(await new Blob(parts).arrayBuffer()),
+    gw: { drawings, across: /_left\./i.test(found.drawings[0].name) } };
 }
 
 // ---- ZIP files ----

@@ -53,6 +53,14 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **by hand** 28 games, all the released ones and five finished or unfinished ones that never came out, run for one to two and a half minutes with scripted buttons, and pass the core contract. 17 of them also at 150% and 200% overclock.
 - **not checked** Against a real console: drawing times, waits for memory, and the times of floats and bit strings are estimates.
 
+## Game & Watch
+
+- **`tests/gw_synthetic_rom.mjs`** Test programs of our own for the SM5A, SM510 and SM511: 15 sums, skips and calls each, the buttons, the second's tick, the screen, pitch and tunes, and save states.
+- **`tests/gw_picture.mjs`** Drawings, artwork, the views, buttons that move in the picture, and damaged pictures.
+- **`tests/gw_state_coverage.py`** Everything that can change is in save states.
+- **by hand** 56 units started and played for a minute with scripted buttons, with every play button checked for an effect, and drawn in both views with their artwork.
+- **not checked** Against a real unit.
+
 ## Nintendo 64 (trial)
 
 - **auto** Our test cartridge (`n64_synthetic_rom.mjs`): 24 cases for the CPU, FPU, TLB, RSP, EEPROM and cartridge, then the picture (with its blanked edges), sound, controller, paks, states, resets and overclock.

@@ -287,7 +287,8 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         <label title="Blends each picture with the one before, as the slow screens did">
           <input id="ghosting" type="checkbox"> Screen ghosting</label>
       </div>
-      <p class="hint">Game Boy, Game Boy Color, Game Boy Advance and Virtual Boy. Ghosting evens out things that
+      <p class="hint">Game Boy, Game Boy Color, Game Boy Advance and Virtual Boy. Game &amp; Watch
+        games are drawn smooth instead, whatever is chosen here. Ghosting evens out things that
         blink, which many games used for see-through effects.</p>
       <p class="subhead">Every system</p>
       <div class="row">
@@ -402,6 +403,20 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         red and cyan glasses (red on the left), or show both side by side: look past the screen
         until they meet, or choose cross-eyed and cross your eyes instead. The console's second
         D-pad is I, J, K and L on the keyboard and the right stick on a controller.</p>
+    </details>
+
+    <details data-tab="system">
+      <summary>Game &amp; Watch</summary>
+      <div class="row">
+        <label for="gw-view">Show</label>
+        <select id="gw-view"></select>
+      </div>
+      <p id="gw-note" class="hint"></p>
+      <p class="hint">The printed background and the case come from an artwork ZIP. Put it, under
+        the game's own file name, in a folder called artwork beside the game in the library, or
+        open it while the game runs. Start is Game A, Select is Game B, L is Time and R is Alarm.
+        Games with two buttons for each hand use the D-pad's up and down for the left hand, and
+        X and B, the right stick, or I and K for the right.</p>
     </details>
 
     <details data-tab="system" id="bios">

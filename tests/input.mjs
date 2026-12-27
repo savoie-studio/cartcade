@@ -8,7 +8,7 @@ let pads = [];
 globalThis.window = new EventTarget();
 Object.defineProperty(globalThis, 'navigator',
   { value: { getGamepads: () => pads }, configurable: true });
-const { Input, BUTTONS, stickValue } = await import('../player/js/input.js');
+const { Input, BUTTONS, buttonLabel, stickValue } = await import('../player/js/input.js');
 
 let failures = 0;
 const check = (ok, label, got) => {
@@ -97,6 +97,15 @@ check(vb([2, 3], [-0.9, 0]) === 'LEFT', 'the left stick is the left D-pad', vb([
 pads = []; input.keys.add('KeyI'); input.keys.add('ArrowRight');
 check(names(input.poll('vb', 1)[0]) === 'RIGHT+CUP', 'and on the keyboard');
 input.keys.clear();
+// Game & Watch: X and B, or the right stick, are the right hand.
+{
+  pads = [pad([12, 0, 9], [0, 0, 0, -0.9])];
+  const got = names(input.poll('gw', 1)[0]);
+  check(got === 'UP+B+START+CUP', 'both hands and Game A', got);
+  pads = [];
+  check(buttonLabel('START', 'gw') === 'Game A' && buttonLabel('START', 'gb') === 'Start',
+    'its own names for buttons');
+}
 // All the way round, the stick reaches far enough and points the right way.
 for (let i = 0; i < 360; i++) {
   const a = i * Math.PI / 180, s = stickValue(Math.max(0, Math.sin(a)), Math.max(0, -Math.sin(a)),

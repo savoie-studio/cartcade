@@ -5,35 +5,20 @@
 // left out.
 //
 // Usage: node tests/library_scan.mjs
-import { deflateRawSync } from 'node:zlib';
+import { writeZip } from '../player/js/backup.js';
 import { scan, listPicked, listEntry, splitName } from '../player/js/library.js';
 
-// Files with just enough of a header: a Game Boy game with this Color flag, a
-// ZIP with one file, and the rest.
+// Files with just enough of a header: a Game Boy game with this Color flag,
+// and the rest.
 function gb(cgb) {
   const b = new Uint8Array(0x8000);
   b.set([0xCE, 0xED, 0x66, 0x66], 0x104);
   b[0x143] = cgb;
   return b;
 }
-function zip(name, data) {
-  const body = deflateRawSync(data), n = Buffer.from(name);
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(8, 8);
-  local.writeUInt16LE(n.length, 26);
-  const cen = Buffer.alloc(46); cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(8, 10);
-  cen.writeUInt32LE(body.length, 20);
-  cen.writeUInt32LE(data.length, 24);
-  cen.writeUInt16LE(n.length, 28);
-  const head = Buffer.concat([local, n, body]), cd = Buffer.concat([cen, n]);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(1, 8);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(head.length, 16);
-  return Buffer.concat([head, cd, end]);
-}
+const zip = async files => new Uint8Array(await (await writeZip(Object.entries(files)
+  .map(([name, content]) => ({ name, bytes: new Uint8Array(Buffer.from(content)) }))))
+  .arrayBuffer());
 const nes = new Uint8Array(0x6010); nes.set([0x4E, 0x45, 0x53, 0x1A]);
 const gba = new Uint8Array(0x200); gba[0xB2] = 0x96;
 const n64 = (...first) => { const b = new Uint8Array(0x8000); b.set(first); return b; };
@@ -51,7 +36,12 @@ const files = [
   ['Lib/n64/Damaged.z64', new Uint8Array(0x8000)],
   ['Lib/vb/Red (USA).vb', new Uint8Array(0x8000)],
   ['Lib/vb/Cut off.vb', new Uint8Array(0x7FFF)],
-  ['Lib/zips/Zipped (USA).nes.zip', zip('Zipped (USA).nes', nes)],
+  ['Lib/gw/Ball.zip', await zip({ 'ac-01': new Uint8Array(1856), 'ball.svg': new Uint8Array(40) })],
+  ['Lib/gw/Not this one.zip', await zip({ 'new.bin': new Uint8Array(9000),
+    'new.svg': new Uint8Array(40) })],
+  ['Lib/gw/artwork/Ball.zip', await zip({ 'default.lay': new Uint8Array(60),
+    'Case.png': new Uint8Array(4096) })],
+  ['Lib/zips/Zipped (USA).nes.zip', await zip({ 'Zipped (USA).nes': nes })],
   ['Lib/nes/._Hero (USA).nes', new Uint8Array(206)],
   ['Lib/__MACOSX/nes/Hero (USA).nes', nes],
   ['Lib/nes/notes.txt', new Uint8Array(10)],
@@ -66,7 +56,7 @@ const files = [
 const games = await scan(listPicked(files));
 const got = games.map(g => `${g.path} ${g.kind}`).join('\n');
 const want = [
-  'gba/Advance (USA).gba gba', 'gbc/Both (Europe) (GB Compatible).gbc gbc',
+  'gba/Advance (USA).gba gba', 'gw/Ball.zip gw', 'gbc/Both (Europe) (GB Compatible).gbc gbc',
   'nes/Hero (USA).nes nes', 'n64/Little (USA).n64 n64',
   'gb/Only Color (USA).gb gbc', 'gb/Pocket (Japan).gb gb', 'vb/Red (USA).vb vb',
   'snes/Super (USA).sfc snes',

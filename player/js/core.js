@@ -263,6 +263,14 @@ export class Core {
   // and in what color, 0xRRGGBB. The picture changes at once.
   setView(which, color) { this.e.emu_set_view?.(which, color); }
 
+  // A Game & Watch's picture, made by gw.js. It may change at any time.
+  setPicture(bytes) {
+    const ptr = this.e.emu_picture_buffer(bytes.length);
+    if (!ptr) throw new Error('Not enough memory for the picture.');
+    this.#bytes(ptr, bytes.length).set(bytes);
+    this.#check(this.e.emu_load_picture(bytes.length), 'Picture rejected');
+  }
+
   // The Famicom Disk System's disks. Sides are numbered from 0 and -1 is an
   // empty drive. With `on`, the side a game asks for goes in by itself.
   diskSides() { return this.e.emu_disk_sides?.() ?? 0; }
