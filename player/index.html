@@ -232,6 +232,13 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
           <button id="link-out" hidden>Unplug</button>
         </div>
       </div>
+      <div id="extras-printer" hidden>
+        <p id="printer-note" class="hint"></p>
+        <div class="row buttons"><button id="printer-plug">Plug in the printer</button></div>
+        <p id="printer-keep" class="hint" hidden>Save the prints you want to keep: they are gone
+          when this page is closed.</p>
+        <div id="papers"></div>
+      </div>
       <div id="extras-pak">
         <div id="pak-rows"></div>
         <p class="hint">Some games save to a Controller Pak instead of the cartridge, others shake a

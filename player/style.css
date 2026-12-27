@@ -649,3 +649,14 @@ button.danger { border-color: #7a3434; color: var(--error); }
   .playing .tp-side { pointer-events: auto; opacity: 0.8; }
 }
 .tv #touch { display: none; }
+
+/* What the Game Boy Printer printed. */
+.paper { margin-top: 12px; }
+.paper canvas {
+  display: block;
+  width: 240px;
+  max-width: 100%;
+  margin-bottom: 8px;
+  border-radius: 2px;
+  image-rendering: pixelated;
+}

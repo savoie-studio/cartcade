@@ -292,6 +292,7 @@ pokemon_mini() {
 link_cable() {
   echo "== Link cable"
   node tests/link.mjs | tail -1
+  node tests/printer.mjs | tail -1
 }
 
 # Builds rearranged copies of the cores to load earlier states in.

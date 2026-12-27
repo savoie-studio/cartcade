@@ -17,6 +17,7 @@ import { writeZip } from '../player/js/backup.js';
 import { buildRom as pakCheck } from './n64_gbpak.mjs';
 import { makeBios, makeDisk } from './made_disk.mjs';
 import { gameBoy as linkedGame } from './link.mjs';
+import { packet, rows, sender } from './printer.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -1360,7 +1361,7 @@ async function extrasChecks(send) {
       `window.confirm = () => true; $('mute').checked || $('mute').click(); return true;`);
   await check('a plain cartridge shows only the link cable', 0x10, `return shown === '' &&
     !$('extras-link').hidden &&
-    $('extras').querySelector('summary').textContent === 'Link cable';`);
+    $('extras').querySelector('summary').textContent === 'Link cable and printer';`);
   await check('a tilt cartridge shows its controls', 0x22, `return shown === 'tilt';`);
   await check('a rumble cartridge shows its switch', 0x1C, `return shown === 'rumble';`);
   await check('a camera sees a picture, and lets go of it', 0xFC, `
@@ -1735,6 +1736,31 @@ async function linkChecks(send) {
     await give('link-file', nes, 'other.nes');
     return said().includes('two games for the same console') && $('link-out').hidden &&
       $('game-title').textContent.includes('one.gb');`);
+  const pages = [...packet(1), ...packet(4, rows()), ...packet(4),
+    ...packet(2, [1, 0x13, 0xE4, 64])];
+  await check('the printer prints, its paper can be saved, and a linked game takes its place', `
+    await give('file', bytes('${base64(sender(pages))}'), 'prints.gb');
+    want('offered', !$('extras-printer').hidden && $('printer-keep').hidden);
+    $('printer-plug').click(); $('power').click();
+    want('plugged in', $('link-pick').hidden && $('printer-plug').textContent.startsWith('Unplug'));
+    await sleep(2500);
+    const paper = document.querySelector('.paper canvas');
+    want('printed', said().startsWith('Printed') && paper?.width === 160 && paper.height === 48);
+    $('state-save').click(); await sleep(400);
+    want('states', said().includes('Saved state'));
+    let saved = null;
+    const real = URL.createObjectURL;
+    URL.createObjectURL = blob => { saved = blob; return real.call(URL, blob); };
+    document.querySelector('.paper button').click(); await sleep(600);
+    URL.createObjectURL = real;
+    const picture = saved && await createImageBitmap(saved);
+    want('saved', saved?.type === 'image/png' && picture.width === 640 && picture.height === 192);
+    await give('link-file', two, 'two.gb');
+    want('replaced', said().includes('two.gb is linked') && $('extras-printer').hidden);
+    $('link-out').click(); await sleep(400);
+    want('back', !$('extras-printer').hidden && $('printer-plug').textContent.startsWith('Plug'));
+    document.querySelectorAll('.paper button')[1].click();
+    return !document.querySelector('.paper') && $('printer-keep').hidden;`);
   return results;
 }
 

@@ -19,6 +19,7 @@ import { Video, FILTERS, CABLES, PRESETS, thumbnail } from './video.js';
 import { Audio, AUDIO_FILTERS } from './audio.js';
 import { readTilt, Rumble, CameraFeed } from './extras.js';
 import { LinkCable } from './link.js';
+import { Printer, drawPaper } from './printer.js';
 import { KINDS, scan, listHandle, listPicked, listEntry, fileFromHandle,
   splitName } from './library.js';
 import { parseCodes, writeCht, readCht, exampleCodes, GBA_FORMATS,
@@ -181,7 +182,7 @@ async function startGame({ name, bytes, system, from, gw = null }) {
   session = { core, system, name, from, gw, gameKey, hash, lastSave, undo: null, clockAt,
     ports: core.info.ports, setRegion,
     lcdFor: () => system.lcdColors?.(bytes, settings.gbModel) ?? null,
-    saveFailed: false, saveUnread, link: null, carts: [null, null, null, null] };
+    saveFailed: false, saveUnread, link: null, printer: null, carts: [null, null, null, null] };
   if (syncClock() >= 60) saveNote += 'Its clock caught up with the time since you last played. ';
   chooseScreen();
   showSaveWarning();
@@ -433,7 +434,9 @@ function loop(t) {
     pointer.frame(core, settings.scopeTurbo);
     session.cheats?.engine.run();
     beforeFrame();
-    if (link) link.cable.runFrame(); else core.runFrame();
+    if (link) link.cable.runFrame();
+    else if (session.printer) session.printer.runFrame();
+    else core.runFrame();
     if (session.extras.rumble) shaking.forEach((most, port) => {
       shaking[port] = Math.max(most, core.rumble(port));
     });
@@ -451,7 +454,8 @@ function loop(t) {
   // Show the last frame, or the one after it with quicker controls.
   if (ran) {
     const show = () => video.draw(link ? linkedPicture() : core.video());
-    if (settings.runAhead && !fast && !session.noAhead && !session.carts.some(Boolean)) {
+    if (settings.runAhead && !fast && !session.noAhead && !session.printer &&
+        !session.carts.some(Boolean)) {
       try { core.peekAhead(settings.runAhead, () => { session.cheats?.engine.run(); }, show); }
       catch (err) { session.noAhead = true; fail(err); }
     } else show();
@@ -2350,7 +2354,8 @@ function setUpExtras() {
   $('extras').hidden = !paks && !sides && !cable && !special;
   $('extras').querySelector('summary').textContent = paks ? 'Controller Paks and rumble'
     : sides ? 'Disk' : !cable ? 'Cartridge extras'
-    : special ? 'Cartridge extras and link cable' : 'Link cable';
+    : (special ? 'Cartridge extras, link cable' : 'Link cable') +
+      (session.core.info.system_id === 'gb' ? ' and printer' : '');
   $('extras-link').hidden = !cable;
   showLink();
   $('extras-disk').hidden = !sides;
@@ -2631,6 +2636,7 @@ async function linkGame(file) {
   const size = core.saveRamSize(), rec = await saves.get(key);
   if (s !== session) return;
   if (size && rec?.bytes) core.setSaveRam(fitSave(rec.bytes, size).bytes);
+  unplugPrinter();
   s.carts[LINKED] = { key, size, name: game.name,
     saveName: rec?.name ?? (twin ? `Second copy of ${game.name}` : game.name),
     lastSave: core.saveRam(), clockAt: rec?.updated ?? Date.now(), saveFailed: false,
@@ -2696,6 +2702,67 @@ function showLink() {
       `You control the ${link.second ? 'second' : 'first'} game. ${swapHint()}`;
   $('link-swap').hidden = $('link-out').hidden = !link;
   $('link-save').hidden = !cart?.size;
+  const printer = !!session?.printer;
+  $('link-note').hidden = $('link-pick').hidden = $('link-file').parentElement.hidden = printer;
+  $('extras-printer').hidden = session?.core.info.system_id !== 'gb' || !!link;
+  $('printer-note').textContent = printer
+    ? 'The printer is ready. Print from the game; the paper comes out here.'
+    : 'Prints Game Boy Camera photos, the Pokédex and more, in games made for it.';
+  $('printer-plug').textContent = printer ? 'Unplug the printer' : 'Plug in the printer';
+}
+
+// ---- Game Boy Printer ----
+// session.printer: a Printer (printer.js) in place of a second game. What it
+// printed stays in `papers`, newest first, until the page is closed.
+let papers = [];                                // { paper, name, box }
+
+function unplugPrinter() {
+  session?.printer?.unplug();
+  if (session) session.printer = null;
+}
+$('printer-plug').onclick = () => {
+  if (!session || session.link) return;
+  if (session.printer) unplugPrinter();
+  else session.printer = new Printer(session.core, showPaper);
+  status(session.printer ? 'The printer is plugged in.' : 'The printer is unplugged.', 'ok');
+  showLink();
+};
+
+// Shows a new piece of paper, or one that has grown.
+function showPaper(paper) {
+  let entry = papers.find(p => p.paper === paper);
+  if (!entry) {
+    const button = (text, title, run) => {
+      const b = document.createElement('button');
+      b.textContent = text;
+      b.title = title;
+      b.onclick = run;
+      return b;
+    };
+    const box = document.createElement('div'), row = document.createElement('div');
+    box.className = 'paper';
+    row.className = 'row buttons';
+    entry = { paper, name: session.name, box, canvas: document.createElement('canvas') };
+    row.append(button('Save as PNG', 'Four times its size, so it stays sharp',
+      () => savePaper(entry)),
+    button('Throw away', 'Removes this print', () => {
+      papers = papers.filter(p => p !== entry);
+      box.remove();
+      $('printer-keep').hidden = !papers.length;
+    }));
+    box.append(entry.canvas, row);
+    papers.unshift(entry);
+    $('papers').prepend(box);
+    $('printer-keep').hidden = false;
+    status('Printed. The paper is in the Game panel, under the link cable.', 'ok');
+  }
+  drawPaper(paper, entry.canvas);
+}
+
+function savePaper({ paper, name }) {
+  const canvas = document.createElement('canvas');
+  drawPaper(paper, canvas, 4);
+  canvas.toBlob(blob => download(blob, `${splitName(name).title} - print.png`), 'image/png');
 }
 
 // Links the game the user chose, or says why not.

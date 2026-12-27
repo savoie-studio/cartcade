@@ -17,7 +17,7 @@ const read = p => readFileSync(join(player, p), 'utf8');
 // Modules in dependency order (each only imports from earlier ones).
 const ORDER = ['systems', 'cores', 'core', 'rom', 'gw', 'storage', 'input', 'touch', 'menu', 'accessories',
   'video', 'audio-queue',
-  'audio', 'extras', 'link', 'library', 'cheats', 'backup', 'app'];
+  'audio', 'extras', 'link', 'printer', 'library', 'cheats', 'backup', 'app'];
 // The only forms of import and export the modules use, so the bundler
 // handles only these and stops at anything else.
 const IMPORT = /^import \{([^}]*)\} from '\.\/([a-z-]+)\.js';\s*$/gm;

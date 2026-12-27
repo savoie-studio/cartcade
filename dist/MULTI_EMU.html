@@ -712,6 +712,17 @@ button.danger { border-color: #7a3434; color: var(--error); }
 }
 .tv #touch { display: none; }
 
+/* What the Game Boy Printer printed. */
+.paper { margin-top: 12px; }
+.paper canvas {
+  display: block;
+  width: 240px;
+  max-width: 100%;
+  margin-bottom: 8px;
+  border-radius: 2px;
+  image-rendering: pixelated;
+}
+
 </style>
 <script type="module">
 
@@ -4594,6 +4605,150 @@ const copyOf = frame => ({ ...frame, data: frame.data.slice() });
 return { LinkCable };
 })();
 
+// ---- js/printer.js
+const __mod_printer = (() => {
+// printer.js — the Game Boy Printer, at the other end of the link cable.
+//
+// The game sends packets: $88 $33, a command, whether the data is packed, its
+// length, the data and a checksum. The printer answers 0 to all of it, then
+// $81 ("here") and its status to the two empty bytes that follow. A picture
+// comes in packets of two rows of 20 tiles, and prints with a command of its
+// own. From Pan Docs ("Game Boy Printer"); docs/CORE_INTERFACE.md describes
+// the core's side of the cable (emu_link_*).
+
+const START = 1, PRINT = 2, DATA = 4, STOP = 8;                 // commands
+const BAD_SUM = 1, PRINTING = 2, FULL = 4, READY = 8;           // the status bits
+const WIDTH = 160, ROW = 40, MEMORY = 8192;     // dots; bytes to a line of dots; its RAM
+const FRAME = 70224;                            // dots of time in a frame
+// Our choices: how much paper a margin's unit is, in dots, and how long
+// printing takes, in frames: long enough for games to see it, but quick.
+const FEED = 8, paceOf = lines => 30 + (lines >> 1);
+const PATIENCE = 7;             // frames (a tenth of a second) until a broken-off packet is dropped
+const MOST = 100;               // pieces of paper kept
+
+class Printer {
+  // `printed` is called with the piece of paper that is new or has grown.
+  constructor(core, printed) {
+    this.core = core;
+    this.printed = printed;
+    this.papers = [];           // { height, dots, open }: dots are 0 white to 3 black
+    this.data = [];
+    this.status = this.busy = this.quiet = 0;
+    this.packet = [];
+    core.linkPlug(1);
+  }
+
+  // Only between frames.
+  unplug() { this.core.linkPlug(0); }
+
+  // Runs the game for a frame, taking and answering what it sends.
+  runFrame() {
+    if (this.busy && !--this.busy) this.status = FULL;          // done
+    if (++this.quiet > PATIENCE) this.packet = [];
+    for (;;) {
+      const how = this.core.linkRun(FRAME);
+      if (how & 2) this.core.linkFinish(this.byte(this.core.linkSent()));
+      if (how & 1) return;
+    }
+  }
+
+  // Takes a byte. Returns the one that goes back in the same moment.
+  byte(value) {
+    const p = this.packet, at = p.length;
+    this.quiet = 0;
+    if (at === 0 && value !== 0x88) return 0;
+    if (at === 1 && value !== 0x33) { this.packet = value === 0x88 ? [0x88] : []; return 0; }
+    p.push(value);
+    if (at < 6) return 0;
+    const end = 8 + (p[4] | p[5] << 8);                         // where the checksum stops
+    if (at < end) return 0;
+    if (at === end) return 0x81;
+    this.packet = [];
+    return this.#obey(p, end);
+  }
+
+  // A whole packet is here. Returns the status, which is the one from before
+  // the command, but for a start.
+  #obey(p, end) {
+    const sum = p.slice(2, end - 2).reduce((a, b) => a + b, 0) & 0xFFFF;
+    if (sum !== (p[end - 2] | p[end - 1] << 8)) return this.status | BAD_SUM;
+    const data = p[3] & 1 ? unpack(p.slice(6, end - 2)) : p.slice(6, end - 2);
+    if (p[2] === START) {
+      this.data = [];
+      this.status = this.busy = 0;
+    }
+    const before = this.status;
+    if (p[2] === DATA && data.length) {
+      if (this.data.length + data.length <= MEMORY) this.data.push(...data);
+      this.status = this.status & PRINTING | READY;
+    } else if (p[2] === PRINT) this.#print(data);
+    else if (p[2] === STOP) this.status = this.busy = 0;
+    return before;
+  }
+
+  // What is in its memory goes on paper, after what was printed before if no
+  // paper was fed in between.
+  #print([sheets, margins, palette]) {
+    const lines = Math.floor(this.data.length / 640) * 16;
+    if (!sheets || !lines) return;              // paper feed only
+    const above = (margins >> 4) * FEED, below = (margins & 15) * FEED;
+    const dots = new Uint8Array(WIDTH * (above + lines + below));
+    const shades = palette || 0xE4;             // 0: some games leave it out
+    for (let y = 0; y < lines; y++)
+      for (let x = 0; x < WIDTH; x++) {
+        const at = (y >> 3) * ROW * 8 + (x >> 3) * 16 + (y & 7) * 2, bit = 7 - (x & 7);
+        const color = this.data[at] >> bit & 1 | (this.data[at + 1] >> bit & 1) << 1;
+        dots[(above + y) * WIDTH + x] = shades >> color * 2 & 3;
+      }
+    let paper = this.papers.at(-1);
+    if (paper?.open && !above) {
+      const longer = new Uint8Array(paper.dots.length + dots.length);
+      longer.set(paper.dots);
+      longer.set(dots, paper.dots.length);
+      paper.dots = longer;
+    } else {
+      paper = { dots };
+      this.papers = [...this.papers.slice(1 - MOST), paper];
+    }
+    paper.height = paper.dots.length / WIDTH;
+    paper.open = !below;
+    this.data = [];
+    this.status = PRINTING | FULL;
+    this.busy = paceOf(lines);
+    this.printed(paper);
+  }
+}
+
+// Packed data: a byte of $80 or more says how often the next one comes (less
+// $7E); one below it, that this many and one more follow as they are.
+function unpack(from) {
+  const to = [];
+  for (let i = 0; i < from.length;) {
+    const n = from[i++];
+    if (n & 0x80) to.push(...Array(n - 0x7E).fill(from[i++] ?? 0));
+    else { to.push(...from.slice(i, i + n + 1)); i += n + 1; }
+  }
+  return to;
+}
+
+// Draws a piece of paper on a canvas, each dot `size` pixels wide.
+function drawPaper(paper, canvas, size = 1) {
+  const width = WIDTH * size, height = paper.height * size;
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d'), image = context.createImageData(width, height);
+  const pixels = new Uint32Array(image.data.buffer);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const dot = paper.dots[Math.floor(y / size) * WIDTH + Math.floor(x / size)];
+      pixels[y * width + x] = (0xFF000000 | (3 - dot) * 0x555555) >>> 0;
+    }
+  context.putImageData(image, 0, 0);
+}
+
+return { Printer, drawPaper };
+})();
+
 // ---- js/library.js
 const __mod_library = (() => {
 // library.js — the game library: folders the user adds, searched with their
@@ -5789,6 +5944,7 @@ const { Video, FILTERS, CABLES, PRESETS, thumbnail } = __mod_video;
 const { Audio, AUDIO_FILTERS } = __mod_audio;
 const { readTilt, Rumble, CameraFeed } = __mod_extras;
 const { LinkCable } = __mod_link;
+const { Printer, drawPaper } = __mod_printer;
 const { KINDS, scan, listHandle, listPicked, listEntry, fileFromHandle,
   splitName } = __mod_library;
 const { parseCodes, writeCht, readCht, exampleCodes, GBA_FORMATS,
@@ -5950,7 +6106,7 @@ async function startGame({ name, bytes, system, from, gw = null }) {
   session = { core, system, name, from, gw, gameKey, hash, lastSave, undo: null, clockAt,
     ports: core.info.ports, setRegion,
     lcdFor: () => system.lcdColors?.(bytes, settings.gbModel) ?? null,
-    saveFailed: false, saveUnread, link: null, carts: [null, null, null, null] };
+    saveFailed: false, saveUnread, link: null, printer: null, carts: [null, null, null, null] };
   if (syncClock() >= 60) saveNote += 'Its clock caught up with the time since you last played. ';
   chooseScreen();
   showSaveWarning();
@@ -6202,7 +6358,9 @@ function loop(t) {
     pointer.frame(core, settings.scopeTurbo);
     session.cheats?.engine.run();
     beforeFrame();
-    if (link) link.cable.runFrame(); else core.runFrame();
+    if (link) link.cable.runFrame();
+    else if (session.printer) session.printer.runFrame();
+    else core.runFrame();
     if (session.extras.rumble) shaking.forEach((most, port) => {
       shaking[port] = Math.max(most, core.rumble(port));
     });
@@ -6220,7 +6378,8 @@ function loop(t) {
   // Show the last frame, or the one after it with quicker controls.
   if (ran) {
     const show = () => video.draw(link ? linkedPicture() : core.video());
-    if (settings.runAhead && !fast && !session.noAhead && !session.carts.some(Boolean)) {
+    if (settings.runAhead && !fast && !session.noAhead && !session.printer &&
+        !session.carts.some(Boolean)) {
       try { core.peekAhead(settings.runAhead, () => { session.cheats?.engine.run(); }, show); }
       catch (err) { session.noAhead = true; fail(err); }
     } else show();
@@ -8119,7 +8278,8 @@ function setUpExtras() {
   $('extras').hidden = !paks && !sides && !cable && !special;
   $('extras').querySelector('summary').textContent = paks ? 'Controller Paks and rumble'
     : sides ? 'Disk' : !cable ? 'Cartridge extras'
-    : special ? 'Cartridge extras and link cable' : 'Link cable';
+    : (special ? 'Cartridge extras, link cable' : 'Link cable') +
+      (session.core.info.system_id === 'gb' ? ' and printer' : '');
   $('extras-link').hidden = !cable;
   showLink();
   $('extras-disk').hidden = !sides;
@@ -8400,6 +8560,7 @@ async function linkGame(file) {
   const size = core.saveRamSize(), rec = await saves.get(key);
   if (s !== session) return;
   if (size && rec?.bytes) core.setSaveRam(fitSave(rec.bytes, size).bytes);
+  unplugPrinter();
   s.carts[LINKED] = { key, size, name: game.name,
     saveName: rec?.name ?? (twin ? `Second copy of ${game.name}` : game.name),
     lastSave: core.saveRam(), clockAt: rec?.updated ?? Date.now(), saveFailed: false,
@@ -8465,6 +8626,67 @@ function showLink() {
       `You control the ${link.second ? 'second' : 'first'} game. ${swapHint()}`;
   $('link-swap').hidden = $('link-out').hidden = !link;
   $('link-save').hidden = !cart?.size;
+  const printer = !!session?.printer;
+  $('link-note').hidden = $('link-pick').hidden = $('link-file').parentElement.hidden = printer;
+  $('extras-printer').hidden = session?.core.info.system_id !== 'gb' || !!link;
+  $('printer-note').textContent = printer
+    ? 'The printer is ready. Print from the game; the paper comes out here.'
+    : 'Prints Game Boy Camera photos, the Pokédex and more, in games made for it.';
+  $('printer-plug').textContent = printer ? 'Unplug the printer' : 'Plug in the printer';
+}
+
+// ---- Game Boy Printer ----
+// session.printer: a Printer (printer.js) in place of a second game. What it
+// printed stays in `papers`, newest first, until the page is closed.
+let papers = [];                                // { paper, name, box }
+
+function unplugPrinter() {
+  session?.printer?.unplug();
+  if (session) session.printer = null;
+}
+$('printer-plug').onclick = () => {
+  if (!session || session.link) return;
+  if (session.printer) unplugPrinter();
+  else session.printer = new Printer(session.core, showPaper);
+  status(session.printer ? 'The printer is plugged in.' : 'The printer is unplugged.', 'ok');
+  showLink();
+};
+
+// Shows a new piece of paper, or one that has grown.
+function showPaper(paper) {
+  let entry = papers.find(p => p.paper === paper);
+  if (!entry) {
+    const button = (text, title, run) => {
+      const b = document.createElement('button');
+      b.textContent = text;
+      b.title = title;
+      b.onclick = run;
+      return b;
+    };
+    const box = document.createElement('div'), row = document.createElement('div');
+    box.className = 'paper';
+    row.className = 'row buttons';
+    entry = { paper, name: session.name, box, canvas: document.createElement('canvas') };
+    row.append(button('Save as PNG', 'Four times its size, so it stays sharp',
+      () => savePaper(entry)),
+    button('Throw away', 'Removes this print', () => {
+      papers = papers.filter(p => p !== entry);
+      box.remove();
+      $('printer-keep').hidden = !papers.length;
+    }));
+    box.append(entry.canvas, row);
+    papers.unshift(entry);
+    $('papers').prepend(box);
+    $('printer-keep').hidden = false;
+    status('Printed. The paper is in the Game panel, under the link cable.', 'ok');
+  }
+  drawPaper(paper, entry.canvas);
+}
+
+function savePaper({ paper, name }) {
+  const canvas = document.createElement('canvas');
+  drawPaper(paper, canvas, 4);
+  canvas.toBlob(blob => download(blob, `${splitName(name).title} - print.png`), 'image/png');
 }
 
 // Links the game the user chose, or says why not.
@@ -9260,6 +9482,13 @@ return {  };
           <button id="link-save" hidden>Export its save</button>
           <button id="link-out" hidden>Unplug</button>
         </div>
+      </div>
+      <div id="extras-printer" hidden>
+        <p id="printer-note" class="hint"></p>
+        <div class="row buttons"><button id="printer-plug">Plug in the printer</button></div>
+        <p id="printer-keep" class="hint" hidden>Save the prints you want to keep: they are gone
+          when this page is closed.</p>
+        <div id="papers"></div>
       </div>
       <div id="extras-pak">
         <div id="pak-rows"></div>
