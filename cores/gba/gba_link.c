@@ -72,7 +72,8 @@ u32 link_read(u32 off, u32 v) {
     if (!link_end) return v;
     if (off == SIOCNT && mode() == MODE_MULTI)
         return (v & 0xFF83) | child << 2 | (link_seen & LINE_MULTI) << 2 | child << 4;
-    if (off == SIOCNT && mode() != MODE_NONE) return (v & ~4u) | (link_seen & LINE_OUT) << 2;
+    if (off == SIOCNT && mode() != MODE_NONE)
+        return (v & ~4u) | (child ? (link_seen & LINE_OUT) << 2 : 0);
     if (off == RCNT && mode() == MODE_MULTI)
         return (v & ~15u) | !link_busy | (link_seen & LINE_MULTI) | child << 2 | 8;
     return v;
@@ -113,9 +114,11 @@ u32 link_write(u32 off, u32 v) {
 }
 
 /* A transfer ends here. In multi-player mode both consoles then hold what each
- * sent; in the others, what came. */
+ * sent; in the others, what came. There the cable only carries data from the
+ * first console to the second: the first's input is wired to ground. */
 static void link_take(u32 value) {
     u32 cnt = io16(SIOCNT);
+    if (link_end == 1 && mode() != MODE_MULTI) value = 0;
     if (mode() == MODE_MULTI) {
         put16(SIOMULTI, link_end == 1 ? link_out : value);
         put16(SIOMULTI + 2, link_end == 1 ? value : link_out);

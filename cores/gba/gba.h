@@ -50,7 +50,10 @@ enum { SAVE_NONE, SAVE_SRAM, SAVE_FLASH64, SAVE_FLASH128, SAVE_EEPROM };
 
 /* Clock bytes kept after a clock cartridge's save data (gba_gpio.c). */
 #define GBA_RTC_BYTES 16
-enum { GPIO_RTC = 1, GPIO_SOLAR = 2, GPIO_GYRO = 4, GPIO_RUMBLE = 8, GPIO_TILT = 16 };
+enum { GPIO_RTC = 1, GPIO_SOLAR = 2, GPIO_GYRO = 4, GPIO_RUMBLE = 8, GPIO_TILT = 16,
+       GPIO_EREADER = 32 };
+
+#define EREADER_STRIP_MAX 2912u         /* the bytes of a long strip of dots on a card */
 
 typedef struct GBACpu {
     u32 r[16];              /* the visible registers; r[15] is the next fetch */
@@ -180,6 +183,18 @@ typedef struct GBA {
     u32 gyro_sample, gyro_edge;
     u32 tilt_x, tilt_y, tilt_armed;
     u32 rumble_cycles;      /* the motor's time on in this frame */
+
+    /* The e-Reader's camera (gba_ereader.c) */
+    u8  er_ctrl[2], er_light[2], er_limits[48];
+    u32 er_plain, er_reset; /* registers that only remember */
+    u8  er_camera[128];     /* the camera's settings, over a serial line: */
+    u8  er_sio_mode, er_sio_bit, er_sio_byte, er_sio_index;
+    u32 er_line, er_cycles; /* the line being filmed, and how far it is */
+    u8  er_strip[EREADER_STRIP_MAX];
+    u32 er_strip_size;      /* 0: no card */
+    u32 er_wait;            /* pictures until the card moves */
+    s32 er_x;               /* the camera's left edge, in its dots along the strip */
+    u32 er_whole;           /* the last card was seen to its end */
 } GBA;
 
 extern GBA g;
@@ -281,6 +296,16 @@ u32  tilt_read(u32 addr);
 void tilt_write(u32 addr, u32 v);
 extern u32 gba_light;
 extern s32 gba_tilt_x, gba_tilt_y, gba_spin;
+
+/* gba_ereader.c */
+void ereader_reset(void);
+void ereader_run(u32 cycles);
+u32  ereader_horizon(u32 most);
+u32  ereader_read16(u32 addr);
+void ereader_write16(u32 addr, u32 v);
+u32  ereader_owns(u32 addr);
+u32  ereader_read8(u32 addr);
+void ereader_write8(u32 addr, u32 v);
 u32 save_data_size(void);            /* gba_mem.c: without the clock's bytes */
 
 #endif

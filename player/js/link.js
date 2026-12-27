@@ -18,7 +18,9 @@ export class LinkCable {
     this.cores = [first, second];
     this.due = [false, false];
     this.lines = [0, 0];
-    this.cores.forEach((core, i) => core.linkPlug(i + 1));
+    // An e-Reader is always the second on the cable, whichever was open.
+    const turned = first.extras().cards && !second.extras().cards;
+    this.cores.forEach((core, i) => core.linkPlug(turned ? 2 - i : i + 1));
     this.pictures = [null, copyOf(second.video())];    // the first's is always at hand
     this.sounds = [[], []];
   }

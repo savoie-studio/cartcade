@@ -130,13 +130,22 @@ if (process.argv[1]?.endsWith('link.mjs')) {
         const { cores } = pair('gba', ...swap ? games.reverse() : games, 60);
         const [a, b] = swap ? cores.reverse() : cores;
         if (wide) {
-          same(words(a, 512), count(512, i => 0x56780000 + i));
-          same(words(b, 512), count(512, i => 0x12340000 + i));
+          // The cable grounds the first console's input: it hears zeros.
+          same(words(a, 512), count(512, i => swap ? 0x56780000 + i : 0));
+          same(words(b, 512), count(512, i => swap ? 0 : 0x12340000 + i));
         }
         // An 8-bit answer is in SIODATA8, which the made-up game doesn't read:
         // that all 512 came to an end at both is the check.
         else for (const core of [a, b]) assert.notEqual(words(core, 512)[511], 0);
       });
+
+  check('an e-Reader is the second on the cable, whichever was open', () => {
+    const reader = advance(0x8000, 0x6003, 0), game = advance(0x1000, 0x6003, 1);
+    reader.set(new TextEncoder().encode('PSAE'), 0xAC);
+    const want = count(512, i => (0x80001000 + i * 0x10001) >>> 0);
+    for (const games of [[reader, game], [game, reader]])
+      for (const core of pair('gba', ...games, 60).cores) same(words(core, 512), want);
+  });
 
   check('the same games give the same result', () => {
     const run = () => {

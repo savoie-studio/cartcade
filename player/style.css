@@ -660,3 +660,14 @@ button.danger { border-color: #7a3434; color: var(--error); }
   border-radius: 2px;
   image-rendering: pixelated;
 }
+
+/* The e-Reader's cards: one strip of dots a line. */
+#cards-list { max-height: 180px; overflow-y: auto; }
+#cards-list button {
+  display: block;
+  width: 100%;
+  margin-bottom: 4px;
+  text-align: left;
+}
+#cards-list .done { opacity: 0.6; }
+#cards-list [aria-current] { border-color: var(--accent); }

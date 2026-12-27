@@ -46,6 +46,7 @@ u32 gpio_cart_features(const u8 *rom, u32 size) {
         /* WarioWare: Twisted! */
         { "RZW", GPIO_GYRO | GPIO_RUMBLE },
         { "V49", GPIO_RUMBLE },                                                 /* Drill Dozer */
+        { "PSA", GPIO_EREADER },                                                /* e-Reader */
         /* Yoshi Topsy-Turvy, Koro Koro Puzzle */
         { "KYG", GPIO_TILT }, { "KHP", GPIO_TILT },
     };

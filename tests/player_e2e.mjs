@@ -18,6 +18,7 @@ import { buildRom as pakCheck } from './n64_gbpak.mjs';
 import { makeBios, makeDisk } from './made_disk.mjs';
 import { gameBoy as linkedGame } from './link.mjs';
 import { packet, rows, sender } from './printer.mjs';
+import { camera, strip } from './ereader.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -1761,6 +1762,37 @@ async function linkChecks(send) {
     want('back', !$('extras-printer').hidden && $('printer-plug').textContent.startsWith('Plug'));
     document.querySelectorAll('.paper button')[1].click();
     return !document.querySelector('.paper') && $('printer-keep').hidden;`);
+  const cardSet = await zipped({ 'Made-up Card 4.raw': strip(1872, 4),
+    'Made-up Card 3.raw': strip(1872, 3) });
+  await check('e-Reader cards go through one after another, and can go again', `
+    const cards = async files => {
+      const dt = new DataTransfer();
+      for (const [name, data] of files) dt.items.add(new File([bytes(data)], name));
+      $('cards-file').files = dt.files;
+      $('cards-file').dispatchEvent(new Event('change'));
+      await sleep(300);
+    };
+    const ten = ['Made-up Card 10.raw', '${base64(strip(1872, 1))}'];
+    const nine = ['Made-up Card 9.raw', '${base64(strip(2912, 2))}'];
+    await give('file', bytes(ten[1]), ten[0]);
+    want('no reader', said().includes("Open the e-Reader's own game first"));
+    await give('file', bytes('${base64(camera())}'), 'reader.gba');
+    want('offered', !$('extras-cards').hidden && $('cards-list').hidden);
+    await cards([ten, nine]);
+    const strips = () => [...$('cards-list').children];
+    want('in order', strips().map(b => b.textContent).join() === 'Made-up Card 9,Made-up Card 10');
+    await sleep(600);
+    want('the first went', strips()[0].className === 'done' && !strips()[1].className);
+    $('fast').click(); await sleep(3500); $('fast').click();
+    want('both went', strips().every(b => b.className === 'done') &&
+      $('cards-note').textContent.startsWith('Every strip'));
+    strips()[1].click(); await sleep(300);
+    want('again', $('cards-note').textContent.startsWith('Every strip'));
+    await cards([['bad.raw', btoa('no card')]]);
+    want('a wrong one', said().includes("isn't an e-Reader card") && strips().length === 2);
+    await cards([['set.zip', '${base64(cardSet)}']]);
+    want('a ZIP', strips().map(b => b.textContent).join() === 'Made-up Card 3,Made-up Card 4');
+    return true;`);
   return results;
 }
 

@@ -120,7 +120,7 @@ void time_plan(void) {
             if (c < horizon) horizon = c;
         }
     }
-    horizon = link_horizon(horizon);
+    horizon = ereader_horizon(link_horizon(horizon));
 }
 
 /* Cycles the CPU has used that the rest hasn't seen yet. */
@@ -141,6 +141,7 @@ static void advance(u32 n) {
     ppu_run(n);
     apu_owed += n;
     gpio_run(n);
+    if (g.gpio_features & GPIO_EREADER) ereader_run(n);
     g.cycles_run += n;
     g.if_ |= raised;
 }
@@ -857,6 +858,7 @@ static u32 is_eeprom(u32 addr) {
 }
 
 static u32 save_read8(u32 addr) {
+    if (ereader_owns(addr)) return ereader_read8(addr);
     if (g.gpio_features & GPIO_TILT) return tilt_read(addr);
     if (g.save_type == SAVE_SRAM) return g.save[addr & 0x7FFF];
     if (g.save_type == SAVE_FLASH64 || g.save_type == SAVE_FLASH128) return flash_read(addr);
@@ -864,6 +866,7 @@ static u32 save_read8(u32 addr) {
 }
 
 static void save_write8(u32 addr, u32 v) {
+    if (ereader_owns(addr)) { ereader_write8(addr, v); return; }
     if (g.gpio_features & GPIO_TILT) { tilt_write(addr, v); return; }
     if (cart_locked) lock_write(addr, v);
     else if (g.save_type == SAVE_SRAM) g.save[addr & 0x7FFF] = (u8)v;
@@ -1020,6 +1023,7 @@ static u32 rom_read16(u32 addr) {
     u32 off = addr & 0x01FFFFFE;
     if (is_eeprom(addr)) return eeprom_read();
     if (off < 0xCA && gpio_readable(addr)) return gpio_read16(addr);
+    if (addr >= 0x0DF80000 && (g.gpio_features & GPIO_EREADER)) return ereader_read16(addr);
     off &= gba_rom_mask;
     if (off + 1 < gba_rom_size) return (u32)gba_rom[off] | (u32)gba_rom[off + 1] << 8;
     if (cart_locked) return lock_answer(addr & 0x1FFFFE);
@@ -1216,7 +1220,10 @@ void mem_write16(u32 addr, u32 v) {
         return;
     }
     case 0x08: gpio_write16(addr, v); return;
-    case 0x0D: if (is_eeprom(addr)) eeprom_write(v); return;
+    case 0x0D:
+        if (is_eeprom(addr)) eeprom_write(v);
+        else if (g.gpio_features & GPIO_EREADER) ereader_write16(addr, v);
+        return;
     case 0x0E: case 0x0F: save_write8(addr, (v >> ((addr & 1) * 8)) & 0xFF); return;
     default: return;
     }

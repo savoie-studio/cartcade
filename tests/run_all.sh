@@ -288,11 +288,12 @@ pokemon_mini() {
   node tests/cheats.mjs player/cores/pm.wasm "$ROMS/synthetic.min" | tail -n +2
 }
 
-# Two consoles on a link cable.
+# Two consoles on a link cable, a printer, and the e-Reader's cards.
 link_cable() {
   echo "== Link cable"
   node tests/link.mjs | tail -1
   node tests/printer.mjs | tail -1
+  node tests/ereader.mjs | tail -1
 }
 
 # Builds rearranged copies of the cores to load earlier states in.
