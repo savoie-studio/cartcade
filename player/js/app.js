@@ -2,8 +2,10 @@
 // it, and provides saves, save states, controls, and video/audio filters
 // the same way for every system.
 import { Core, BIOS, tagState, stateForGame, untagState } from './core.js';
-import { SYSTEMS, systemById, GB_MODELS, NES_REGIONS, nesRegion, VB_VIEWS,
+import { SYSTEMS, systemById, systemForFile, GB_MODELS, NES_REGIONS, nesRegion, VB_VIEWS,
   VB_COLORS } from './systems.js';
+import { FEATURES, SYSTEM_COUNT, nameOf, listed, isOn, goesWith, lessWithout, waysOn, needsText,
+  featuresOfName, featuresOfGame, dataOf, forgetSettings } from './features.js';
 import { GW_VIEWS, gwPicture } from './gw.js';
 import { CORE_INFO } from './cores.js';
 import { readGameFile, hashBytes, listZip, isGwArtwork } from './rom.js';
@@ -34,7 +36,8 @@ const SAVE_INTERVAL_MS = 2000;
 // user's own mixes of picture settings (tv, handheld) while presets are on.
 // mappings is laid out as input.js says and hotkeys as Shortcuts below;
 // lcdColors is kept for each system, channelVolumes for each sound channel,
-// and the n64 ones for each game.
+// and the n64 ones for each game. off lists the systems and features that are
+// turned off (features.js).
 const DEFAULTS = {
   filter: 'sharp', handheldFilter: '', integerScale: false, trimEdges: false,
   lcdColors: {}, tvCable: 'off', ghosting: false, ownLook: {},
@@ -44,7 +47,7 @@ const DEFAULTS = {
   diskAuto: true,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
-  fastMute: false, vbView: 0, vbColor: 'ff0000', gwView: 0,
+  fastMute: false, vbView: 0, vbColor: 'ff0000', gwView: 0, off: [],
 };
 // Fast forward's speeds, in times normal.
 const FAST_MIN = 2, FAST_MAX = 10;
@@ -52,6 +55,8 @@ const FAST_MIN = 2, FAST_MAX = 10;
 const $ = id => document.getElementById(id);
 const settings = loadSettings(DEFAULTS);
 const persist = () => saveSettings(settings);
+// Whether a system or feature is on.
+const enabled = id => isOn(id, settings.off);
 settings.fastSpeed = Math.max(FAST_MIN,
   Math.min(FAST_MAX, Math.round(settings.fastSpeed) || DEFAULTS.fastSpeed));
 
@@ -121,6 +126,7 @@ async function openFile(file, from = null, beside = null) {
     const game = await readGameFile(file);
     if (game.gw) game.gw.artwork = await beside?.(`artwork/${file.name}`) ?? null;
     if (!game.system.core) throw new Error(`${game.system.name} games aren't supported yet.`);
+    if (!await allowGame(game)) return;
     await startGame({ ...game, from });
   } catch (err) {
     fail(err);
@@ -137,7 +143,7 @@ async function startGame({ name, bytes, system, from, gw = null }) {
   const bios = await loadBios(core, system);
   core = bios.core;
   const biosNote = bios.note;
-  core.setModel(settings.gbModel);
+  core.setModel(gbModel());
   const setRegion = () => {
     if (system.id === 'nes') core.setRegion(nesRegion(bytes, name, settings.nesRegion));
   };
@@ -181,9 +187,10 @@ async function startGame({ name, bytes, system, from, gw = null }) {
     lastSave = core.saveRam();
   }
 
-  session = { core, system, name, from, gw, gameKey, hash, lastSave, undo: null, clockAt,
+  session = { core, system, name, from, gw, gameKey, hash, lastSave,
+    features: featuresOfGame({ system, bytes }), undo: null, clockAt,
     ports: core.info.ports, setRegion,
-    lcdFor: () => system.lcdColors?.(bytes, settings.gbModel) ?? null,
+    lcdFor: () => system.lcdColors?.(bytes, gbModel()) ?? null,
     saveFailed: false, saveUnread, link: null, printer: null, reader: null,
     cards: new CardStack(), carts: [null, null, null, null] };
   if (syncClock() >= 60) saveNote += 'Its clock caught up with the time since you last played. ';
@@ -794,13 +801,14 @@ function renderControls() {
   const second = pads[1] ? padLabel(pads[1]) : 'Second controller (not connected)';
   d2.replaceChildren(new Option(second, 'pad'));
   const all = ACCESSORIES[systemId], used = !all ? 'pad' : live ? session.device
-    : accessoryFor(systemId, settings[`${systemId}Device`], 0, pads.length);
+    : accessoryFor(systemId, settings[`${systemId}Device`], 0, pads.length, enabled);
   if (all) {
     const chosen = settings[`${systemId}Device`];
     const now = used === 'pad' ? second : all[used].label;
     d2.prepend(new Option(`Automatic: ${now}`, 'auto'));
-    for (const [id, a] of Object.entries(all)) if (id !== 'pad') d2.add(new Option(a.label, id));
-    d2.value = all[chosen] ? chosen : 'auto';
+    for (const [id, a] of Object.entries(all))
+      if (id !== 'pad' && enabled(a.feature)) d2.add(new Option(a.label, id));
+    d2.value = all[chosen] && enabled(all[chosen].feature) ? chosen : 'auto';
   }
   // The Zapper and the paddle leave room for a pad (see nes.c).
   const taken = systemId === 'snes' && (used === 'gun' || used === 'mouse2');
@@ -941,7 +949,7 @@ function readCheat(system, { name, code, type, on }) {
 // note for the status line.
 async function loadCheats() {
   const s = session;
-  const mem = s.core.cheatMemory();
+  const mem = enabled('cheats') ? s.core.cheatMemory() : null;
   cheatEditing = null;
   if (mem) {
     s.cheats = { mem, engine: new CheatEngine(mem), list: [], search: null };
@@ -1212,7 +1220,9 @@ function applyScreen() {
   // With no such game loaded, the box shows whether they are on for all.
   box.checked = !!(lcd ? settings.lcdColors[id]
     : SYSTEMS.every(s => !s.lcdColors || settings.lcdColors[s.id]));
-  $('lcd-note').textContent = lcd ? '' : 'For Game Boy Color and Game Boy Advance games.';
+  const color = [['gb', 'Game Boy Color'], ['gba', 'Game Boy Advance']]
+    .filter(([sys]) => enabled(sys)).map(([, name]) => name);
+  $('lcd-note').textContent = lcd ? '' : `For ${listed(color)} games.`;
   // A handheld's screen showed every line, so nothing of those is cut.
   $('trim-edges').disabled = !settings.integerScale || handheld;
   // A Game & Watch's picture is a drawing with far more dots than any screen
@@ -1238,7 +1248,7 @@ function chooseScreen() {
   const { id } = session.system;
   session.lcd = session.lcdFor();
   session.handheld = ['gba', 'vb', 'gw', 'pm'].includes(id) ||
-    (id === 'gb' && (settings.gbModel !== 4 || !!session.lcd));
+    (id === 'gb' && (gbModel() !== 4 || !!session.lcd));
 }
 
 // The picture settings of a group, 'tv' or 'handheld', as they are now.
@@ -1337,7 +1347,7 @@ function biosFileCard(name, details) {
 // no core has to be started to find out).
 async function renderBios() {
   const rows = [];
-  for (const sys of SYSTEMS.filter(s => s.core)) {
+  for (const sys of SYSTEMS.filter(s => s.core && enabled(s.id))) {
     const need = biosNeed(sys);
     if (need === BIOS.NONE) continue;
     const files = biosList(await biosFiles.get(sys.id).catch(() => null));
@@ -1535,7 +1545,7 @@ async function importBiosFolder(fileList) {
   };
   const lines = [];
   try {
-    for (const sys of SYSTEMS.filter(s => s.core && s.id !== 'test')) {
+    for (const sys of SYSTEMS.filter(s => s.core && s.id !== 'test' && enabled(s.id))) {
       if (biosNeed(sys) === BIOS.NONE) continue;
       const core = await Core.create(sys.core);
       const kept = biosList(await biosFiles.get(sys.id).catch(() => null));
@@ -1779,10 +1789,7 @@ function initSettingsUi() {
 
   // Said after a choice of console, if a game it matters for is running.
   const RESTART_NOTE = ' Press Power cycle to restart this game on it; save in the game first.';
-  const gbm = $('gb-model');
-  gbm.append(...GB_MODELS.map((name, i) => new Option(name, i)));
-  gbm.value = String(settings.gbModel);
-  if (gbm.selectedIndex < 0) gbm.value = '0';
+  const gbm = $('gb-model');              // filled by applyFeatures
   gbm.onchange = () => {
     settings.gbModel = +gbm.value; persist();
     const model = settings.gbModel ? `a ${GB_MODELS[settings.gbModel]}`
@@ -1867,11 +1874,7 @@ function initSettingsUi() {
   turbo.checked = settings.scopeTurbo;
   turbo.onchange = () => { settings.scopeTurbo = turbo.checked; persist(); };
 
-  const mapSys = $('map-system');
-  for (const s of SYSTEMS.filter(s => !s.like))
-    mapSys.add(new Option(s.name + (s.core ? '' : ' (not built yet)'), s.id));
-  mapSys.value = 'test';
-  mapSys.onchange = renderControls;
+  $('map-system').onchange = renderControls;
   $('device').onchange = renderControls;
   $('mapping-reset').onclick = () => input.resetMapping($('device').value, mappingSystem());
   $('mapping-all').onclick = () => mapAll($('mapping'), $('mapping-all'), $('device').value);
@@ -1882,11 +1885,6 @@ function initSettingsUi() {
   $('mapping2-all').onclick = () => mapAll($('mapping2'), $('mapping2-all'), pad2Key());
   $('capture-stop').onclick = () => input.cancelCapture();
 
-  const built = SYSTEMS.filter(s => s.core && s.id !== 'test').map(s => s.name);
-  const planned = SYSTEMS.filter(s => !s.core).map(s => s.name);
-  $('supported').textContent = built.length
-    ? `Supported: ${built.join(', ')}.`
-    : `No consoles are built yet (planned: ${planned.join(', ')}). Try the Test system.`;
   $('file').accept = SYSTEMS.flatMap(s => s.extensions.map(e => '.' + e)).concat('.zip').join(',');
 }
 
@@ -2079,7 +2077,7 @@ $('reset').onclick = () => { if (session) { session.core.reset(false); status('R
 $('power').onclick = () => {
   if (!session) return;
   flushSave(false);
-  session.core.setModel(settings.gbModel);     // a newly chosen console takes over here
+  session.core.setModel(gbModel());     // a newly chosen console takes over here
   session.setRegion();
   session.core.reset(true);
   chooseScreen();
@@ -2152,7 +2150,8 @@ const ACTIONS = [
   { id: 'load', label: 'Load state', key: 'F8', run: () => loadState() },
   { id: 'pause', label: 'Pause or resume', key: 'F3', run: () => setPaused(!paused) },
   { id: 'fast', label: 'Fast forward', key: 'F4', run: () => setFast(!fast) },
-  { id: 'link', label: 'Control the other linked game', key: 'F9', run: () => swapLinked() },
+  { id: 'link', label: 'Control the other linked game', key: 'F9', feature: 'link',
+    run: () => swapLinked() },
   { id: 'menu', label: 'Big menu', key: 'F2', pad: [10, 11], run: () => toggleMenu() },
 ];
 function shortcutFor(a) {
@@ -2172,7 +2171,7 @@ const padName = pad => (pad ? pad.map(describePadButton).join(' + ') : '—');
 // Hands the shortcuts to input.js, and names them wherever the page does.
 function applyHotkeys() {
   // With the big menu open, only its own shortcut works.
-  input.shortcuts = ACTIONS.map(a => ({ ...shortcutFor(a),
+  input.shortcuts = ACTIONS.filter(a => enabled(a.feature)).map(a => ({ ...shortcutFor(a),
     run: () => { if (!menu.view || a.id === 'menu') a.run(); } }));
   const name = shortcutName;
   $('pause').title = `Pause or resume (${name('pause')})`;
@@ -2198,7 +2197,7 @@ function renderHotkeys() {
     th.textContent = t;
     head.append(th);
   }
-  for (const a of ACTIONS) {
+  for (const a of ACTIONS.filter(a => enabled(a.feature))) {
     const sc = shortcutFor(a);
     const tr = table.insertRow();
     tr.insertCell().textContent = a.label;
@@ -2327,7 +2326,7 @@ function applyAccessory() {
   if (!all) { pointer.use(''); return; }
   const { core } = session;
   session.device = accessoryFor(id, settings[`${id}Device`], core.wantedDevice(),
-    input.pads().length);
+    input.pads().length, enabled);
   const { ports, mouse } = all[session.device];
   ports.forEach((kind, port) => core.setDevice(port, kind));
   pointer.use(mouse ?? '');
@@ -2354,12 +2353,12 @@ screenEl.addEventListener('pointerleave', () => { mouseTilt.x = mouseTilt.y = 0;
 function setUpExtras() {
   const x = session.extras = session.core.extras(), paks = session.core.hasPaks();
   const sides = session.core.diskSides(), special = Object.values(x).some(Boolean);
-  const cable = session.core.hasLink();
+  const cable = session.core.hasLink() && enabled('link');
   $('extras').hidden = !paks && !sides && !cable && !special;
   $('extras').querySelector('summary').textContent = paks ? 'Controller Paks and rumble'
-    : sides ? 'Disk' : !cable ? 'Cartridge extras'
+    : sides ? 'Disk' : !cable ? (x.cards ? 'Cards' : 'Cartridge extras')
     : (x.cards ? 'Cards and link cable' : special ? 'Cartridge extras, link cable' : 'Link cable') +
-      (session.core.info.system_id === 'gb' ? ' and printer' : '');
+      (session.core.info.system_id === 'gb' && enabled('printer') ? ' and printer' : '');
   $('extras-link').hidden = !cable;
   showLink();
   $('extras-disk').hidden = !sides;
@@ -2454,7 +2453,8 @@ const pakRows = [0, 1, 2, 3].map(port => {
 // The Pak in a controller: the user's choice, or the automatic one.
 function pakOf(port) {
   const choice = settings.n64Paks[pakKey(port)];
-  if (choice in PAKS && (choice !== 'pak' || !port)) return choice;
+  if (choice in PAKS && (choice !== 'pak' || !port) &&
+    (choice !== 'transfer' || enabled('transfer'))) return choice;
   return port || session.core.saveRamSize() > PAK_BYTES ? 'rumble' : 'pak';
 }
 // Puts the Paks in the core, and shows them in the rows.
@@ -2466,7 +2466,11 @@ function applyPaks() {
         cart = session.carts[port], wanted = settings.n64GbGames[pakKey(port)];
     core.setAccessory(port, here ? PAKS[pak][1] : 0);
     row.box.hidden = !here;
+    const transfer = [...row.select.options].find(o => o.value === 'transfer');
+    if (!enabled('transfer')) transfer?.remove();
+    else if (!transfer) row.select.add(new Option(PAKS.transfer[0], 'transfer'));
     row.select.value = settings.n64Paks[pakKey(port)] ?? 'auto';
+    if (row.select.selectedIndex < 0) row.select.value = 'auto';
     row.select.options[0].textContent =
       `Automatic (${port || core.saveRamSize() > PAK_BYTES ? 'Rumble' : 'Controller'} Pak)`;
     row.slot.hidden = pak !== 'transfer';
@@ -2628,11 +2632,12 @@ async function linkGame(file) {
   if (system.id !== s.system.id)
     throw new Error(`${game.name} is for the ${system.name}. The cable links two games for the ` +
       `same console, the ${s.system.name} here.`);
+  if (!await allowGame(game)) return;
   const hash = await hashBytes(game.bytes);
   // Two copies of one game are two cartridges, each with its own save.
   const twin = hash === s.hash, key = `${system.id}:${hash}${twin ? ':2' : ''}`;
   const { core } = await loadBios(await Core.create(system.core), system);
-  core.setModel(settings.gbModel);
+  core.setModel(gbModel());
   core.loadRom(game.bytes);
   core.setOverclock(settings.overclock);
   core.holdClock(true);                         // runCartClocks moves it on
@@ -2645,7 +2650,8 @@ async function linkGame(file) {
     saveName: rec?.name ?? (twin ? `Second copy of ${game.name}` : game.name),
     lastSave: core.saveRam(), clockAt: rec?.updated ?? Date.now(), saveFailed: false,
     read: () => core.saveRam(), advance: seconds => core.advanceClock(seconds) };
-  s.link = { core, cable: new LinkCable(s.core, core), second: false, twin };
+  s.link = { core, cable: new LinkCable(s.core, core), second: false, twin,
+    features: featuresOfGame(game) };
   runCartClocks(s);
   applyChannelVolumes();
   audio.clear();
@@ -2708,12 +2714,14 @@ function showLink() {
   $('link-save').hidden = !cart?.size;
   const printer = !!session?.printer;
   $('link-note').hidden = $('link-pick').hidden = $('link-file').parentElement.hidden = printer;
-  $('extras-printer').hidden = session?.core.info.system_id !== 'gb' || !!link;
+  $('extras-printer').hidden = session?.core.info.system_id !== 'gb' || !!link ||
+    !enabled('printer');
   $('printer-note').textContent = printer
     ? 'The printer is ready. Print from the game; the paper comes out here.'
     : 'Prints Game Boy Camera photos, the Pokédex and more, in games made for it.';
   $('printer-plug').textContent = printer ? 'Unplug the printer' : 'Plug in the printer';
-  if (session) session.reader = [session.core, link?.core].find(c => c?.extras().cards) ?? null;
+  if (session) session.reader = !enabled('ereader') ? null
+    : [session.core, link?.core].find(c => c?.extras().cards) ?? null;
   showCards();
 }
 
@@ -2727,6 +2735,9 @@ async function takeCards(files) {
   if (!s?.reader && !files.some(isCard)) return false;
   const cards = await readCards(files);
   if (!cards.length) return false;
+  if (!enabled('ereader'))
+    throw new Error('These are e-Reader cards, and the e-Reader is turned off: see System, ' +
+      'Systems and features.');
   if (!s?.reader)
     throw new Error('These are e-Reader cards. Open the e-Reader\'s own game first, then add ' +
       'them.');
@@ -2947,9 +2958,11 @@ new ResizeObserver(() => video.redraw()).observe(screenEl);
 const lib = { folders: [], files: new Map(), kind: 'all', shown: 0, list: [], pausedGame: false,
   pick: null };
 const LIB_PAGE = 300;
-const KIND_SHORT = { nes: 'NES', gb: 'GB', gbc: 'GBC', gba: 'GBA', snes: 'SNES', n64: 'N64',
-  vb: 'VB', gw: 'G&W', pm: 'MINI' };
+const KIND_SHORT = { nes: 'NES', fds: 'FDS', gb: 'GB', gbc: 'GBC', gba: 'GBA', snes: 'SNES',
+  n64: 'N64', vb: 'VB', gw: 'G&W', pm: 'MINI' };
 const canPickFolder = typeof window.showDirectoryPicker === 'function';
+// Whether a library game is shown: what it belongs to is turned on.
+const shownGame = g => featuresOfName(g.kind, g.name).every(enabled);
 $('lib-add').hidden = !canPickFolder;
 $('lib-add-label').hidden = canPickFolder;
 
@@ -3115,7 +3128,7 @@ function renderLibrary() {
     label.textContent = f.name;
     const count = document.createElement('span');
     count.className = 'hint';
-    count.textContent = `${f.games.length} game${f.games.length === 1 ? '' : 's'}`;
+    count.textContent = counted(f.games.filter(shownGame).length, 'game');
     chip.append(label, count);
     if (f.handle) {
       const again = document.createElement('button');
@@ -3132,7 +3145,7 @@ function renderLibrary() {
     box.append(chip);
   }
   const all = lib.folders.flatMap(f => f.games.map(g => ({ ...g, folder: f })))
-      .filter(g => !lib.pick || lib.pick.kinds.includes(g.kind));
+      .filter(g => shownGame(g) && (!lib.pick || lib.pick.kinds.includes(g.kind)));
   if (!all.some(g => g.kind === lib.kind)) lib.kind = 'all';
   $('lib-pick').hidden = !lib.pick;
   $('lib-pick').textContent = lib.pick?.title ?? '';
@@ -3171,14 +3184,16 @@ function renderGames() {
   const note = $('lib-note');
   if (!lib.folders.length)
     note.textContent = 'Add a folder of games, or drag one here from your files: it is looked ' +
-      'through with its subfolders, and NES, Game Boy, Game Boy Color, Game Boy Advance, Super ' +
-      'Nintendo and Nintendo 64 games are listed (in ZIP files too). Other files are left out. ' +
+      'through with its subfolders, and the games this player runs are listed (in ZIP files ' +
+      'too). Other files are left out. ' +
       'Games stay where they are and are read only when played.' +
     (canPickFolder ? '' : ' This browser can\'t keep access to a folder, so add it again each ' +
       'time you open the player.');
   else if (!lib.all.length)
     note.textContent = lib.pick ? 'No such games in the library folders. Close this and use ' +
-      'Open a file.' : 'No games found in the library folders.';
+      'Open a file.' : lib.folders.some(f => f.games.length) ? 'All the games in the library ' +
+      'folders are for systems that are turned off: see System, Systems and features.'
+      : 'No games found in the library folders.';
   else note.textContent = lib.list.length ? '' : 'No games match.';
 }
 
@@ -3346,7 +3361,7 @@ function menuRows() {
     if (session) rows.push({ label: 'Close game', run: done(() => $('close-game').click()) });
     return rows;
   }
-  rows.push({ label: tvView ? 'Leave TV view' : 'TV view', run: () => {
+  if (tvView || enabled('tv')) rows.push({ label: tvView ? 'Leave TV view' : 'TV view', run: () => {
     const leave = tvView;
     setTvView(!leave);
     if (leave || session) menu.close();
@@ -3356,7 +3371,7 @@ function menuRows() {
 
 // The tabs of the list of games: those played lately, then each kind there is.
 function menuGames() {
-  const all = lib.folders.flatMap(f => f.games.map(g => ({ ...g, folder: f })))
+  const all = lib.folders.flatMap(f => f.games.map(g => ({ ...g, folder: f }))).filter(shownGame)
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base',
       numeric: true }));
   const tile = (g, thumb = '') => ({ ...splitName(g.name), thumb, play: () => playFromMenu(g) });
@@ -3379,11 +3394,303 @@ async function playFromMenu(g) {
   if (session && session !== before) { menuPaused = false; menu.close(); }
 }
 
+// ------------------------------------------------------- systems and features
+// Which are on is in settings.off, and what depends on what in features.js.
+
+// The console Game Boy games run on. The Super Game Boy, while it is turned
+// off, counts as Automatic.
+const SGB_MODEL = 4;
+function gbModel() {
+  return settings.gbModel === SGB_MODEL && !enabled('sgb') ? 0 : settings.gbModel;
+}
+
+// Asks a question in the page, with the game paused meanwhile. text: a list
+// of paragraphs. buttons: [{ label, value, danger, run }]; one with `run` calls
+// it and leaves the question open. Returns the chosen value, or null after
+// Escape or Cancel, which is always there and has the focus at first.
+let endAsk = null;
+function ask({ title, text, buttons }) {
+  endAsk?.(null);
+  const box = $('ask'), resume = !!session && !paused;
+  if (resume) setPaused(true);
+  $('ask-title').textContent = title;
+  $('ask-note').textContent = '';
+  $('ask-text').replaceChildren(...text.filter(Boolean).map(t =>
+    Object.assign(document.createElement('p'), { textContent: t })));
+  return new Promise(resolve => {
+    endAsk = value => {
+      endAsk = null;
+      box.close();
+      if (resume && session && paused) setPaused(false);
+      resolve(value);
+    };
+    const cancel = Object.assign(document.createElement('button'),
+      { textContent: 'Cancel', onclick: () => endAsk(null) });
+    $('ask-buttons').replaceChildren(...buttons.map(({ label, value, danger, run }) =>
+      Object.assign(document.createElement('button'), { textContent: label,
+        className: danger ? 'danger' : '', onclick: () => (run ? run() : endAsk(value)) })),
+    cancel);
+    box.oncancel = ev => { ev.preventDefault(); endAsk(null); };
+    box.showModal();
+    cancel.focus();
+  });
+}
+
+// Whether a game may be opened: if it belongs to something that is turned
+// off, offers to turn that on.
+async function allowGame(game) {
+  const off = featuresOfGame(game).filter(id => !enabled(id));
+  if (!off.length) return true;
+  const names = listed(off.map(nameOf));
+  const yes = await ask({ title: `${names} ${off.length === 1 ? 'is' : 'are'} turned off`,
+    text: [`${game.name} needs ${off.length === 1 ? 'it' : 'them'}. Turn ` +
+      `${off.length === 1 ? 'it' : 'them'} on and open the game?`],
+    buttons: [{ label: 'Turn on and open', value: true }] });
+  if (!yes) { status(`${game.name} was not opened.`); return false; }
+  // A cartridge's own feature needs its system, so its way covers both.
+  settings.off = settings.off.filter(id => !waysOn(off.at(-1), settings.off)[0].includes(id));
+  persist();
+  await applyFeatures();
+  return true;
+}
+
+// Shows and hides everything that depends on what is on.
+async function applyFeatures() {
+  for (const el of document.querySelectorAll('[data-for]'))
+    el.classList.toggle('turned-off', !el.dataset.for.split(' ').some(enabled));
+  $('tv-view').hidden = !enabled('tv');
+  const names = SYSTEMS.filter(s => s.core && s.id !== 'test' && enabled(s.id)).map(s => s.name);
+  $('supported').textContent = names.length ? `Supported: ${names.join(', ')}.`
+    : 'Every system is turned off: see Settings, System, Systems and features.';
+  const some = list => listed(list.filter(([id]) => enabled(id)).map(([, name]) => name));
+  $('tv-names').textContent = some([[enabled('nes') ? 'nes' : 'fds', 'NES'],
+    ['snes', 'Super Nintendo'], ['n64', 'Nintendo 64'], ['sgb', 'Super Game Boy']]);
+  $('handheld-names').textContent = some([['gb', 'Game Boy'], ['gb', 'Game Boy Color'],
+    ['gba', 'Game Boy Advance'], ['vb', 'Virtual Boy'], ['pm', 'Pokémon Mini']]);
+  $('gb-model').replaceChildren(...GB_MODELS.map((name, i) => new Option(name, i))
+    .filter(o => +o.value !== SGB_MODEL || enabled('sgb')));
+  $('gb-model').value = String(gbModel());
+  if ($('gb-model').selectedIndex < 0) $('gb-model').value = '0';
+  const mapped = $('map-system'), before = mapped.value;
+  // The disk system's buttons are the NES's.
+  const mappable = SYSTEMS.filter(s => !s.like &&
+    (enabled(s.id) || SYSTEMS.some(o => o.like === s.id && enabled(o.id))));
+  mapped.replaceChildren(...mappable.map(s => new Option(s.name, s.id)));
+  mapped.value = before;
+  if (mapped.selectedIndex < 0) mapped.value = 'test';
+  applyHotkeys();
+  applyScreen();
+  if (session) { applyAccessory(); applyPaks(); }
+  renderControls();
+  if (!$('library').hidden) renderLibrary();
+  renderSwitches();
+  await renderBios();
+}
+
+// What is stored for one of them, in words: [] if nothing.
+function storedText(data) {
+  const cheatLists = data.cheats.filter(([, list]) => list.length).length;
+  return [[data.saves.length, 'game save'], [data.states.length, 'save state'],
+    [cheatLists, 'game\'s cheats', 'games\' cheats'], [biosCount(data), 'BIOS file']]
+    .filter(([n]) => n).map(([n, one, many]) => counted(n, one, many));
+}
+
+// The checkboxes, with a line under each. What was turned off and still has
+// data stored gets a button to delete that.
+let switchesDrawn = 0;
+function renderSwitches() {
+  const turn = ++switchesDrawn;
+  const row = ({ id, name, about }) => {
+    const li = document.createElement('li'), label = document.createElement('label');
+    const box = document.createElement('input'), text = document.createElement('div');
+    const hint = document.createElement('p');
+    li.dataset.feature = id;
+    box.type = 'checkbox';
+    box.checked = enabled(id);
+    box.onchange = () => {
+      box.checked = enabled(id);              // changes once the question is answered
+      (enabled(id) ? turnOff(id) : turnOn(id)).catch(fail);
+    };
+    hint.className = 'hint';
+    hint.textContent = [about, needsText(id)].filter(Boolean).join(' ');
+    text.append(name);
+    if (hint.textContent) text.append(hint);
+    label.append(box, text);
+    li.append(label);
+    return li;
+  };
+  const rows = FEATURES.map(row);
+  $('system-switches').replaceChildren(...rows.slice(0, SYSTEM_COUNT));
+  $('feature-switches').replaceChildren(...rows.slice(SYSTEM_COUNT));
+  if (!$('features').open || !settings.off.length) return;
+  everything.read(true).then(all => {
+    if (turn !== switchesDrawn) return;
+    for (const li of rows) {
+      const { feature } = li.dataset;
+      if (!settings.off.includes(feature)) continue;
+      const kept = storedText(dataOf(feature, all));
+      if (!kept.length) continue;
+      const button = document.createElement('button');
+      button.textContent = 'Delete data…';
+      button.title = `Still stored: ${listed(kept)}`;
+      button.setAttribute('aria-label', `Delete the data of ${nameOf(feature)}`);
+      button.onclick = () => deleteKept(feature).catch(fail);
+      li.append(button);
+    }
+  }).catch(() => { /* storage unavailable: nothing to delete */ });
+}
+$('features').addEventListener('toggle', renderSwitches);
+
+// Turns one off after asking, and what needs it with it. Their data stays,
+// unless the user chooses to delete it (then only this one's own).
+async function turnOff(id) {
+  if (loading) return;
+  loading = true;
+  try {
+    const name = nameOf(id), others = goesWith(id, settings.off), gone = [id, ...others];
+    await flushSave(false);              // so the running game's save is counted
+    // Without storage nothing is kept, and turning things off still works.
+    const all = await everything.read(true)
+      .catch(() => ({ saves: [], states: [], cheats: [], bios: [] }));
+    const data = dataOf(id, all), stored = storedText(data);
+    const playing = session?.features.some(f => gone.includes(f));
+    const answer = await ask({ title: `Turn off ${name}?`, text: [
+      others.length && `This also turns off ${listed(others.map(nameOf))}, which ` +
+        `${others.length === 1 ? 'needs' : 'need'} it.`,
+      ...lessWithout(id, settings.off),
+      playing && `${session.name} will be closed. Its save is stored first.`,
+      stored.length ? `Still stored: ${listed(stored)}. They are only hidden, and come back when ` +
+        'you turn it on again, unless you delete them.'
+        : 'It comes back as it was when you turn it on again.',
+    ], buttons: [{ label: 'Turn off', value: 'off' },
+      ...(stored.length ? [{ label: 'Turn off and delete its data…', value: 'delete',
+        danger: true }] : [])] });
+    if (!answer || (answer === 'delete' && !await confirmDelete(id, data))) return;
+    if (!await letGo(gone)) { status(`${name} is still on.`, 'error'); return; }
+    if (answer === 'delete') await deleteData(id);
+    settings.off = [...settings.off.filter(i => i !== id), id];
+    if (answer === 'delete') { forgetSettings(id, settings, DEFAULTS); showSystemSettings(); }
+    persist();
+    await applyFeatures();
+    const sgb = gone.includes('sgb') && session?.system.id === 'gb' &&
+      settings.gbModel === SGB_MODEL;
+    status(`Turned off: ${listed(gone.map(nameOf))}.` +
+      (answer === 'delete' ? ` The data of ${name} was deleted.` : '') +
+      (sgb ? ' Press Power cycle to restart this game without it; save in the game first.' : ''),
+      'ok');
+  } finally { loading = false; }
+}
+
+// Turns one on, asking first if something else has to be on for it.
+async function turnOn(id) {
+  if (loading) return;
+  const { off } = settings;
+  const ways = waysOn(id, off).map(ids => ({ ids,
+    others: ids.filter(i => i !== id && off.includes(i)).map(nameOf) }));
+  let way = ways[0];
+  if (ways.some(w => w.others.length)) {
+    way = await ask({ title: `Turn on ${nameOf(id)}?`, text: [ways.length > 1
+      ? `${needsText(id)} ${ways.length === 2 ? 'Both' : 'All of them'} are turned off.`
+      : `It needs ${listed(way.others)}, which ${way.others.length === 1 ? 'is' : 'are'} ` +
+        'turned off.'],
+    buttons: ways.map(w => ({ label: `Turn on ${listed(w.others)} too`, value: w })) });
+    if (!way) return;
+  }
+  const after = settings.off.filter(i => !way.ids.includes(i));
+  const back = FEATURES.filter(f => !enabled(f.id) && isOn(f.id, after)).map(f => f.id);
+  settings.off = after;
+  persist();
+  if (session && back.includes('transfer'))
+    for (let port = 0; port < session.ports; port++) await restoreCart(port);
+  if (session && back.includes('cheats')) await loadCheats();
+  await applyFeatures();
+  status(`Turned on: ${listed(back.map(nameOf))}.`, 'ok');
+}
+
+// Closes, unplugs or stops whatever is in use of these. Returns false if a
+// game stays because its save couldn't be stored.
+async function letGo(gone) {
+  if (session?.features.some(f => gone.includes(f))) {
+    if (!await closeGame()) return false;
+    gameClosed();
+  }
+  if (!session) return true;
+  const linked = session.link && ['link', ...session.link.features];
+  if (linked?.some(f => gone.includes(f)) && !await unlinkGame()) return false;
+  if (gone.includes('printer')) unplugPrinter();
+  if (gone.includes('transfer'))
+    for (let port = 0; port < LINKED; port++) if (!await removeCart(port)) return false;
+  if (gone.includes('cheats') && session.cheats) {
+    session.cheats.engine.set([]);
+    session.cheats = null;
+    clearCheatForm();
+    renderCheats();
+  }
+  return true;
+}
+
+// Asks whether to delete this data for good, with a button that exports it.
+async function confirmDelete(id, data) {
+  const name = nameOf(id);
+  const copy = async () => {
+    try {
+      // Read again in full: `data` may hold packed states.
+      const now = dataOf(id, await everything.read());
+      download(await writeBackup(now, null), `multi-emu-${id}.zip`);
+      $('ask-note').textContent = `Exported as multi-emu-${id}.zip. Check that it is in your ` +
+        'downloads before you delete anything. Import backup puts it back.';
+    } catch (err) { $('ask-note').textContent = `It couldn't be exported: ${err.message}`; }
+  };
+  return ask({ title: `Delete the data of ${name}?`, text: [
+    `${listed(storedText(data))} will be deleted from this browser, and its settings go back to ` +
+      'the defaults. This can\'t be undone.',
+    data.unsure > 0 && `The cheats of ${counted(data.unsure, 'game')} stay, because they may be ` +
+      `for ${id === 'fds' ? 'the NES' : 'the Famicom Disk System'}.`,
+    'Your game files, and BIOS files on your computer, are not touched.',
+  ], buttons: [{ label: 'Export a copy', run: copy },
+    { label: 'Delete for good', value: true, danger: true }] });
+}
+
+// Deletes what is stored for one of them, and its games from those played
+// lately.
+async function deleteData(id) {
+  await everything.remove(dataOf(id, await everything.read(true)));
+  const kindOf = r => lib.folders.find(f => f.name === r.folder)?.games
+    .find(g => g.path === r.path)?.kind ?? systemForFile(r.name)?.id ?? '';
+  recent.keep(r => !featuresOfName(kindOf(r), r.name).includes(id));
+}
+
+// Shows the settings of single systems again, after some went back to the
+// defaults.
+function showSystemSettings() {
+  for (const [id, key] of [['nes-region', 'nesRegion'], ['vb-view', 'vbView'],
+    ['vb-color', 'vbColor'], ['gw-view', 'gwView']]) $(id).value = String(settings[key]);
+  for (const [id, key] of [['nes-edges', 'nesEdges'], ['disk-auto', 'diskAuto'],
+    ['scope-turbo', 'scopeTurbo']]) $(id).checked = settings[key];
+  $('vb-color').disabled = VB_VIEWS[settings.vbView].includes('glasses');
+}
+
+// The same for one that is already off.
+async function deleteKept(id) {
+  if (loading) return;
+  loading = true;
+  try {
+    if (!await confirmDelete(id, dataOf(id, await everything.read(true)))) return;
+    await deleteData(id);
+    forgetSettings(id, settings, DEFAULTS);
+    showSystemSettings();
+    persist();
+    await applyFeatures();
+    status(`The data of ${nameOf(id)} was deleted.`, 'ok');
+  } finally { loading = false; }
+}
+
 // ---- start ----
 
+// A list from a newer version may name something this one doesn't have.
+settings.off = settings.off.filter(id => FEATURES.some(f => f.id === id));
 initSettingsUi();
-renderBios();
-renderControls();
+applyFeatures();
 refreshSlots();
 updateUi();
 // What was kept from earlier visits is tested once at the start, and what

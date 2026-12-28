@@ -6,44 +6,49 @@ const MOUSE_NOTE = 'Click the picture to hand your mouse to the game, and press 
   'back. Both buttons work.';
 
 // Each system's choices, by the name kept in the settings: the menu's label,
-// what goes in which port, how the mouse works it (`mouse`), and a note. The
-// first choice, 'auto', goes by the game and the controllers connected.
+// what goes in which port, how the mouse works it (`mouse`), a note, and the
+// feature it belongs to (features.js). The first choice, 'auto', goes by the
+// game and the controllers connected.
 export const ACCESSORIES = {
   nes: {
     pad: { label: 'Controller', ports: [0, 0] },
-    gun: { label: 'Zapper (mouse)', ports: [0, DEVICE.GUN], mouse: 'gun',
+    gun: { feature: 'guns', label: 'Zapper (mouse)', ports: [0, DEVICE.GUN], mouse: 'gun',
       note: 'Aim with the mouse over the picture and click to shoot. A second controller works ' +
         'along with it.' },
-    paddle: { label: 'Arkanoid paddle (mouse)', ports: [0, DEVICE.PADDLE], mouse: 'paddle',
+    paddle: { feature: 'paddle', label: 'Arkanoid paddle (mouse)',
+      ports: [0, DEVICE.PADDLE], mouse: 'paddle',
       note: 'Move the mouse left and right to steer, and click to fire.' },
-    more: { label: 'Four Score (four players)', ports: [0, DEVICE.MORE_PADS],
+    more: { feature: 'multitap', label: 'Four Score (four players)', ports: [0, DEVICE.MORE_PADS],
       note: 'For games for three or four players. Each needs a controller of their own; the ' +
         'keyboard shares player 1\'s.' },
   },
   snes: {
     pad: { label: 'Controller', ports: [0, 0] },
-    gun: { label: 'Super Scope (mouse)', ports: [0, DEVICE.GUN], mouse: 'scope',
+    gun: { feature: 'guns', label: 'Super Scope (mouse)', ports: [0, DEVICE.GUN], mouse: 'scope',
       note: 'Aim with the mouse over the picture. Left button: Fire. Right button: Cursor. ' +
         'Middle button, or Shift with the left button: Pause. The game\'s own aim test lines the ' +
         'sight up.' },
-    mouse: { label: 'Mouse in port 1', ports: [DEVICE.MOUSE, 0], mouse: 'mouse',
+    mouse: { feature: 'mouse', label: 'Mouse in port 1', ports: [DEVICE.MOUSE, 0], mouse: 'mouse',
       note: `${MOUSE_NOTE} The keyboard and first controller move to port 2.` },
-    mouse2: { label: 'Mouse in port 2', ports: [0, DEVICE.MOUSE], mouse: 'mouse',
+    mouse2: { feature: 'mouse', label: 'Mouse in port 2', ports: [0, DEVICE.MOUSE], mouse: 'mouse',
       note: MOUSE_NOTE },
-    more: { label: 'Multitap (up to five players)', ports: [0, DEVICE.MORE_PADS],
+    more: { feature: 'multitap', label: 'Multitap (up to five players)',
+      ports: [0, DEVICE.MORE_PADS],
       note: 'For games for three or more players. Each needs a controller of their own; the ' +
         'keyboard shares player 1\'s. Most browsers see four controllers at most.' },
   },
 };
 
 // The accessory in use: the one chosen, or with 'auto' the one the game is
-// made for, else the adapter once a third controller is connected.
-export function accessoryFor(systemId, choice, wanted, pads) {
+// made for, else the adapter once a third controller is connected. `on` says
+// whether a feature is on.
+export function accessoryFor(systemId, choice, wanted, pads, on = () => true) {
   const all = ACCESSORIES[systemId];
   if (!all) return 'pad';
-  if (all[choice]) return choice;
-  const own = Object.keys(all).find(k => wanted && all[k].ports.includes(wanted));
-  return own ?? (pads >= 3 ? 'more' : 'pad');
+  const usable = Object.keys(all).filter(k => k === 'pad' || on(all[k].feature));
+  if (usable.includes(choice)) return choice;
+  const own = usable.find(k => wanted && all[k].ports.includes(wanted));
+  return own ?? (pads >= 3 && usable.includes('more') ? 'more' : 'pad');
 }
 
 // A real Zapper's trigger only makes contact for a moment, and games shoot as

@@ -2,6 +2,7 @@
 
 ## Next
 
+- Turn off what you don't use: Settings, System, Systems and features has a switch for each system and for features such as the link cable, the e-Reader or cheats. What is turned off disappears with its settings, games, saves and BIOS files, and is back when you turn it on again. The player asks first, says what else goes along, and deletes stored data only if you choose that.
 - Link cable: two Game Boy, Game Boy Color or Game Boy Advance games side by side, for trades, battles and two-player games. Choose the second game under Link cable; F9 changes which one you control, or a second controller plays it. Each game keeps its own save.
 - Game Boy Printer: plug it in under Link cable and print from the game. Camera photos, Pokédex pages and calendars come out as paper you can save as PNG.
 - e-Reader: with the e-Reader's own game open, choose card files (.raw) under Cards and link cable, and they go through as the game asks for them. NES games, minigames and the Pokémon cards' pages play from cards, and linked to Super Mario Advance 4 or Pokémon Ruby and Sapphire, levels, power-ups, trainers and the Eon Ticket reach those games.

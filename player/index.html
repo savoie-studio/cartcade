@@ -140,7 +140,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         browsers can clear stored data.</p>
     </details>
 
-    <details data-tab="game" id="cheats">
+    <details data-tab="game" id="cheats" data-for="cheats">
       <summary>Cheats</summary>
       <p id="cheat-none" class="hint">Load a game to use cheats.</p>
       <div id="cheat-box" hidden>
@@ -221,8 +221,8 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
             accept=".raw,.zip" hidden></label>
         </div>
         <div id="cards-list" hidden></div>
-        <p class="hint">Cards for Super Mario Advance 4 and Pokémon Ruby and Sapphire go to that
-          game: link it below.</p>
+        <p class="hint" data-for="link">Cards for Super Mario Advance 4 and Pokémon Ruby and
+          Sapphire go to that game: link it below.</p>
       </div>
       <div id="extras-tilt">
         <p id="tilt-note" class="hint"></p>
@@ -251,11 +251,11 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       </div>
       <div id="extras-pak">
         <div id="pak-rows"></div>
-        <p class="hint">Some games save to a Controller Pak instead of the cartridge, others shake a
-          Rumble Pak, and a few (Pokémon Stadium, Mario Golf) read a Game Boy game through a
-          Transfer Pak. A controller holds one at a time, and you can swap them while playing. The
-          choices are kept for each game. Controllers 2 to 4 are listed while they are
-          connected.</p>
+        <p class="hint">Some games save to a Controller Pak instead of the cartridge, and others
+          shake a Rumble Pak. <span data-for="transfer">A few (Pokémon Stadium, Mario Golf) read a
+          Game Boy game through a Transfer Pak.</span> A controller holds one at a time, and you can
+          swap them while playing. The choices are kept for each game. Controllers 2 to 4 are listed
+          while they are connected.</p>
       </div>
       <div id="extras-rumble" class="row">
         <label title="Shakes the controllers, where the browser allows it"><input id="rumble"
@@ -280,45 +280,45 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <summary>Video</summary>
       <p class="hint">A preset sets the other choices of its group. Change one of them and it becomes
         your own mix, which is kept while you try the presets.</p>
-      <p class="subhead">TV consoles</p>
-      <div class="row">
+      <p class="subhead" data-for="nes fds snes n64 sgb">TV consoles</p>
+      <div class="row" data-for="nes fds snes n64 sgb">
         <label for="tv-preset">Preset</label>
         <select id="tv-preset"></select>
       </div>
-      <div class="row">
+      <div class="row" data-for="nes fds snes n64 sgb">
         <label for="filter">Filter</label>
         <select id="filter"></select>
       </div>
-      <div class="row">
+      <div class="row" data-for="nes fds snes n64 sgb">
         <label for="tv-cable">TV cable</label>
         <select id="tv-cable"></select>
       </div>
-      <p class="hint">NES, Super Nintendo, Nintendo 64 and Super Game Boy. The cable blends fine
-        patterns, which many games used for see-through effects and shading. It looks most like an
-        old television with CRT.</p>
-      <p class="subhead">Handhelds</p>
-      <div class="row">
+      <p class="hint" data-for="nes fds snes n64 sgb"><span id="tv-names"></span>. The cable blends
+        fine patterns, which many games used for see-through effects and shading. It looks most like
+        an old television with CRT.</p>
+      <p class="subhead" data-for="gb gba vb pm">Handhelds</p>
+      <div class="row" data-for="gb gba vb pm">
         <label for="handheld-preset">Preset</label>
         <select id="handheld-preset"></select>
       </div>
-      <div class="row">
+      <div class="row" data-for="gb gba vb pm">
         <label for="handheld-filter">Filter</label>
         <select id="handheld-filter"></select>
       </div>
-      <div class="row">
+      <div class="row" data-for="gb gba">
         <label
           title="Show colors as the console's own screen did: paler and less saturated, as the games were drawn for">
           <input id="lcd-colors" type="checkbox"> LCD colors</label>
         <span id="lcd-note" class="hint"></span>
       </div>
-      <div class="row">
+      <div class="row" data-for="gb gba vb pm">
         <label title="Blends each picture with the one before, as the slow screens did">
           <input id="ghosting" type="checkbox"> Screen ghosting</label>
       </div>
-      <p class="hint">Game Boy, Game Boy Color, Game Boy Advance, Virtual Boy and Pokémon Mini.
-        Game &amp; Watch games are drawn smooth instead, whatever is chosen here. Ghosting evens out
-        things that blink, which many games used for see-through effects. The Pokémon Mini always
-        has it.</p>
+      <p class="hint" data-for="gb gba vb pm"><span id="handheld-names"></span>.
+        <span data-for="gw">Game &amp; Watch games are drawn smooth instead, whatever is chosen
+        here.</span> Ghosting evens out things that blink, which many games used for see-through
+        effects. <span data-for="pm">The Pokémon Mini always has it.</span></p>
       <p class="subhead">Every system</p>
       <div class="row">
         <label
@@ -357,8 +357,8 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         <label><input id="fast-mute" type="checkbox"> Mute sound in fast forward</label>
       </div>
       <p class="hint">How many times normal speed fast forward runs at. A game that can't go that
-        fast on this computer runs as fast as it smoothly can. Nintendo 64 games are heavy and
-        often reach only two or three times.</p>
+        fast on this computer runs as fast as it smoothly can. <span data-for="n64">Nintendo 64
+        games are heavy and often reach only two or three times.</span></p>
       <div class="row">
         <label for="overclock">CPU overclock</label>
         <select id="overclock">
@@ -382,11 +382,25 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <p class="hint">Most games take two or three pictures to show what a button does. This runs
         the game ahead and shows that picture now, which feels quicker. The game itself plays the
         same. If moves seem to jump or skip their first step, use 1. It takes the computer two to
-        three times the work, and rests while a Game Boy game is in a Transfer Pak. Nintendo 64
-        games are heavy: start with 1 there, and turn it off if the picture stutters.</p>
+        three times the work<span data-for="transfer">, and rests while a Game Boy game is in a
+        Transfer Pak</span>. <span data-for="n64">Nintendo 64 games are heavy: start with 1 there,
+        and turn it off if the picture stutters.</span></p>
     </details>
 
-    <details data-tab="system">
+    <!-- A checkbox for each thing in js/features.js. Whatever has data-for on this page is
+         hidden while everything it names is off. -->
+    <details data-tab="system" id="features">
+      <summary>Systems and features</summary>
+      <p class="hint">Turn off what you don't use: its settings, games and files disappear from the
+        player, and come back when you turn it on again. You are asked first, and nothing is deleted
+        unless you choose that too. Your game files are never touched.</p>
+      <p class="subhead">Systems</p>
+      <ul id="system-switches" class="switches"></ul>
+      <p class="subhead">Features</p>
+      <ul id="feature-switches" class="switches"></ul>
+    </details>
+
+    <details data-tab="system" data-for="nes fds">
       <summary>NES</summary>
       <div class="row">
         <label for="nes-region">Run games on</label>
@@ -404,7 +418,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         of Castlevania's score), so leave this off for those.</p>
     </details>
 
-    <details data-tab="system">
+    <details data-tab="system" data-for="gb">
       <summary>Game Boy</summary>
       <div class="row">
         <label for="gb-model">Run games on</label>
@@ -413,12 +427,12 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <p class="hint">Automatic runs each game on the console it was made for. On a Color or
         Advance, original Game Boy games are shown in a few colors, and some Color games add extras
         on an Advance. On an original Game Boy, Color games run in gray, or say they need a Color.
-        The Super Game Boy, the Super Nintendo's Game Boy adapter, gives games made for it their own
-        colors and a border, and some of them a second player. In-game saves work on all of them; a
-        save state loads only on the console it was made on.</p>
+        <span data-for="sgb">The Super Game Boy, the Super Nintendo's Game Boy adapter, gives games
+        made for it their own colors and a border, and some of them a second player.</span> In-game
+        saves work on all of them; a save state loads only on the console it was made on.</p>
     </details>
 
-    <details data-tab="system">
+    <details data-tab="system" data-for="vb">
       <summary>Virtual Boy</summary>
       <div class="row">
         <label for="vb-view">Show</label>
@@ -434,7 +448,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         D-pad is I, J, K and L on the keyboard and the right stick on a controller.</p>
     </details>
 
-    <details data-tab="system">
+    <details data-tab="system" data-for="gw">
       <summary>Game &amp; Watch</summary>
       <div class="row">
         <label for="gw-view">Show</label>
@@ -458,7 +472,8 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <p class="hint">Picks out the files each system can use from a folder of BIOS, boot and chip
         files (subfolders included). A system that already has a BIOS keeps it.</p>
       <div id="bios-list"></div>
-      <p id="bios-none" class="hint" hidden>No built system takes a BIOS file yet.</p>
+      <p id="bios-none" class="hint" hidden>None of the systems that are on takes a
+        BIOS file.</p>
       <p class="hint">Some consoles run a startup program, the BIOS, which can't be included.
         Systems with a built-in replacement work without one; to use your own console's copy, choose
         the file here. It stays in this browser and applies from the next game you load.</p>
@@ -540,7 +555,8 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       </div>
       <p class="hint">Export puts the game saves, save states and cheats of every game, your
         settings, controls and shortcuts, and your BIOS files in one ZIP file. The saves, states and
-        cheats in it can also be imported one by one. Games and library folders aren't in it.
+        cheats in it can also be imported one by one. What belongs to systems and features that are
+        turned off is in it too. Games and library folders aren't in it.
         Because it holds your BIOS files, keep it to yourself.</p>
       <p class="hint">Import puts a backup's contents back, after asking. What it holds replaces
         what is here for the same game; other games keep theirs. The player then restarts. Close its
@@ -562,5 +578,13 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
 
 <!-- The big menu and the TV view's list of games (js/menu.js draws them). -->
 <div id="big-menu" role="dialog" aria-label="Menu" hidden></div>
+
+<!-- A question with its own buttons (ask in js/app.js). -->
+<dialog id="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title"></h2>
+  <div id="ask-text"></div>
+  <p id="ask-note" class="hint" role="status"></p>
+  <div id="ask-buttons" class="row buttons"></div>
+</dialog>
 </body>
 </html>

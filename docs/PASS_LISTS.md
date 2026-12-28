@@ -8,6 +8,7 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **auto** Every changeable variable is saved, or listed with the reason it isn't.
 - **auto** Save states kept from earlier versions still load.
 - **auto** The player in a real browser: loading, saves, states, keys, backup, cheats, extras.
+- **auto** `features.mjs`: whatever two systems or features are turned off, exactly what needs them goes too, and the way back works; stored saves are told apart by system. `player_e2e.mjs` checks the switches, questions, hiding and deleting on the page.
 - **auto** `link.mjs`: two Game Boys or Advances on a link cable exchange every number at every speed and in every mode, with the same result each time.
 - **auto** `ereader.mjs`: a made-up cartridge films made-up e-Reader cards, and every dot is right.
 - **by hand** `ereader.mjs --game --cards`: the e-Reader's own program accepts all 906 American strips. Its saved games agree with dumps of real cartridges' memory, but for spare bytes past their end. Played: all 13 NES games, Air Hockey, Kirby's puzzle, Manhole and two Mario Party cards. Over the link cable: a mushroom and two levels in Super Mario Advance 4, and a trainer and the Eon Ticket in Pokémon Ruby.

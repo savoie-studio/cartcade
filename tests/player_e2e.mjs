@@ -1142,7 +1142,7 @@ async function backupChecks(send) {
       diskAuto: false,
       light: 200,
       tvCable: 'composite', panelTab: 'system', touchButtons: 'off',
-      ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6,
+      ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6, off: ['printer'],
       fastMute: true, vbView: 2, vbColor: 'ffffff', gwView: 1,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
@@ -1793,6 +1793,119 @@ async function linkChecks(send) {
     await cards([['set.zip', '${base64(cardSet)}']]);
     want('a ZIP', strips().map(b => b.textContent).join() === 'Made-up Card 3,Made-up Card 4');
     return true;`);
+  // Systems and features. The switches of the page, and its question.
+  const switches = `
+    const box = id => document.querySelector('[data-feature="' + id + '"] input');
+    const turn = async id => { box(id).click(); await sleep(500); };
+    const asked = () => ($('ask').open ? $('ask').textContent : '');
+    const press = async label => {
+      [...$('ask-buttons').children].find(b => b.textContent.startsWith(label)).click();
+      await sleep(600);
+    };
+    const gone = el => !el.getClientRects().length;
+    const stored = () => JSON.parse(localStorage.getItem('multi-emu-settings')).off.join();
+    $('panel-tabs').querySelector('[data-show=system]').click();
+    $('features').open = true;`;
+  await check('turning off the link cable names what goes with it, and hides both', `${switches}
+    await turn('link');
+    want('asked ' + asked(), asked().includes('also turns off Game Boy Printer') &&
+      asked().includes("can't send cards") &&
+      $('ask-buttons').lastChild === document.activeElement);
+    await press('Cancel');
+    want('canceled', !asked() && box('link').checked && !$('extras-link').hidden);
+    await turn('link'); await press('Turn off');
+    want('off', !box('link').checked && !box('printer').checked && $('extras-link').hidden &&
+      !$('extras-cards').hidden && stored() === 'link');
+    want('no shortcut', !$('hotkey-table').textContent.includes('linked'));
+    await turn('printer');
+    want('asked back ' + asked(), asked().includes('It needs Link cable'));
+    await press('Turn on Link cable too');
+    want('on', box('link').checked && box('printer').checked && !$('extras-link').hidden &&
+      stored() === '');
+    return true;`);
+  await check('a game of something turned off closes, and opening it offers to turn it on', `
+    ${switches}
+    await turn('ereader');
+    want('asked ' + asked(), asked().includes('reader.gba will be closed'));
+    await press('Turn off');
+    want('closed', !$('game-title').textContent && !box('ereader').checked && box('gba').checked);
+    const reader = bytes('${base64(camera())}');
+    await give('file', reader, 'reader.gba');
+    want('offered ' + asked(), asked().includes('e-Reader is turned off'));
+    await press('Cancel');
+    want('left', !$('game-title').textContent && !box('ereader').checked);
+    await give('file', reader, 'reader.gba'); await press('Turn on and open');
+    want('opened', $('game-title').textContent.includes('reader.gba') && box('ereader').checked);
+    return true;`);
+  await check('a system turned off is hidden with its data, which can be deleted then', `
+    ${switches}
+    await give('file', bytes('${base64(virtualBoy())}'), 'made up.vb');
+    $('state-save').click(); await sleep(500);
+    const states = async () => {
+      const db = await new Promise(r => {
+        const q = indexedDB.open('multi-emu'); q.onsuccess = () => r(q.result);
+      });
+      const keys = await new Promise(r => {
+        const q = db.transaction('states').objectStore('states').getAllKeys();
+        q.onsuccess = () => r(q.result);
+      });
+      db.close();
+      return keys.filter(k => k.startsWith('vb:')).length;
+    };
+    const saves = Object.keys(await kept()).filter(k => !k.startsWith('vb:')).length;
+    want('a state', await states() === 1);
+    $('vb-view').value = '1'; $('vb-view').dispatchEvent(new Event('change'));
+    want('shown', !gone($('vb-view').closest('details')));
+    await turn('vb');
+    want('counted ' + asked(), asked().includes('1 save state'));
+    await press('Turn off');
+    want('hidden', gone($('vb-view').closest('details')) && !$('game-title').textContent &&
+      ![...$('map-system').options].some(o => o.value === 'vb') &&
+      !$('supported').textContent.includes('Virtual Boy') &&
+      !$('handheld-names').textContent.includes('Virtual Boy'));
+    want('kept', await states() === 1 && stored() === 'vb');
+    const remove = document.querySelector('[data-feature=vb] button');
+    want('offered', remove?.title.includes('1 save state'));
+    remove.click(); await sleep(400);
+    want('asked ' + asked(), asked().includes("can't be undone"));
+    await press('Cancel');
+    want('still there', await states() === 1);
+    document.querySelector('[data-feature=vb] button').click(); await sleep(400);
+    await press('Export a copy');
+    want('exported ' + asked(), asked().includes('Exported as multi-emu-vb.zip') &&
+      await states() === 1);
+    await press('Delete for good');
+    want('deleted', await states() === 0 && $('vb-view').value === '0' &&
+      !document.querySelector('[data-feature=vb] button'));
+    want('others kept',
+      Object.keys(await kept()).filter(k => !k.startsWith('vb:')).length === saves);
+    await turn('vb');
+    want('back', box('vb').checked && !gone($('vb-view').closest('details')) && !stored() &&
+      $('vb-view').value === '0');
+    return true;`);
+  const dir = mkdtempSync(join(tmpdir(), 'multi-emu-games-')), folder = join(dir, 'Games');
+  try {
+    mkdirSync(folder);
+    const reader = Uint8Array.from(camera());
+    reader[0xB2] = 0x96;                    // the mark the library looks for
+    for (const [name, data] of [['e-Reader (USA).gba', reader], ['Other.gba', reader],
+      ['Depth.vb', virtualBoy()]]) writeFileSync(join(folder, name), data);
+    await dropOn(send, 'stage', [folder]);
+    await check('the library leaves out the games of what is turned off', `${switches}
+      const listed = () => [...$('lib-list').querySelectorAll('.t')].map(t => t.textContent)
+        .sort().join();
+      want('all ' + listed(), listed() === 'Depth,Other,e-Reader');
+      await turn('vb'); await press('Turn off');
+      await turn('ereader'); await press('Turn off');
+      want('fewer ' + listed(), listed() === 'Other' &&
+        !$('lib-kinds').textContent.includes('Virtual Boy') &&
+        $('lib-folders').textContent.includes('1 game'));
+      await turn('gba'); await press('Turn off');
+      want('none', !listed() && $('lib-note').textContent.includes('turned off'));
+      await turn('ereader'); await press('Turn on'); await turn('vb');
+      want('back ' + listed(), listed() === 'Depth,Other,e-Reader' && !stored());
+      return true;`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
   return results;
 }
 

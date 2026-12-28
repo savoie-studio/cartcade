@@ -165,6 +165,7 @@ details { border-top: 1px solid var(--line); padding: 8px 0; }
 summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
 details > :not(summary) { margin-top: 10px; }
 details.other-tab { display: none; }
+.turned-off { display: none !important; }
 
 /* A setting: a field label in a fixed column, then its control. Checkbox
  * labels are not field labels: they keep their text on one line. */
@@ -253,6 +254,35 @@ button.danger { border-color: #7a3434; color: var(--error); }
   #stage { min-height: 55vh; }
   aside { width: auto; border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* Systems and features, each with its checkbox */
+.switches { list-style: none; margin: 0; padding: 0; }
+.switches li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.switches label { flex: 1; display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.switches input { margin-top: 3px; }
+.switches .hint { margin: 0; }
+.switches button { flex: none; padding: 3px 10px; font-size: 12.5px; }
+
+/* A question over the page */
+#ask {
+  width: min(440px, calc(100vw - 32px));
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+}
+#ask::backdrop { background: rgba(0, 0, 0, 0.6); }
+#ask h2 { margin: 0 0 10px; font-size: 16px; }
+#ask p { margin: 0 0 10px; }
+#ask p:empty { display: none; }
+#ask-buttons { margin-top: 16px; }
 
 /* BIOS files */
 .bios { margin: 0 0 14px; }

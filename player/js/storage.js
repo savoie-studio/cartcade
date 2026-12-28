@@ -151,7 +151,8 @@ export const cheats = {
 // record]. Library folders stay out: access to them can't be exported.
 const BACKUP_STORES = ['saves', 'states', 'cheats', 'bios'];
 export const everything = {
-  read: async () => {
+  // With `packed`, large states stay as they are stored: quicker, for a count.
+  read: async (packed = false) => {
     const db = await open();
     const found = await new Promise((resolve, reject) => {
       const tx = db.transaction(BACKUP_STORES, 'readonly'), out = {};
@@ -162,8 +163,19 @@ export const everything = {
       tx.oncomplete = () => resolve(out);
       tx.onerror = tx.onabort = () => reject(tx.error || new Error('Storage read was aborted.'));
     });
-    for (const s of found.states) s[1] = await unpack(s[1]);
+    if (!packed) for (const s of found.states) s[1] = await unpack(s[1]);
     return found;
+  },
+  // Deletes these records, given in the same shape: all or none.
+  remove: async data => {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(BACKUP_STORES, 'readwrite');
+      for (const name of BACKUP_STORES)
+        for (const [key] of data[name]) tx.objectStore(name).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('Nothing could be deleted.'));
+    });
   },
   // Adds the records, replacing those with the same key: all or none.
   write: async given => {
@@ -200,6 +212,12 @@ export const recent = {
     try {
       localStorage.setItem(RECENT_KEY, JSON.stringify([game, ...others].slice(0, RECENT_MAX)));
     } catch { /* storage full or blocked */ }
+  },
+  // Keeps only the games `test` is true for.
+  keep: test => {
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(recent.all().filter(test)));
+    } catch { /* storage blocked */ }
   },
 };
 
