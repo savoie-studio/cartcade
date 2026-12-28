@@ -7,6 +7,7 @@ import io
 import os
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools'))
@@ -25,6 +26,10 @@ def pretend(url, _limit):
     if not name:
         return ''.join(f'<a href="{urllib.parse.quote(n)}.png">x</a>  1-Jan-2026 10:00  {len(d)}\n'
                        for n, d in THERE.items()).encode()
+    # One the site's cache wrongly says isn't there.
+    if name == 'the Cat (USA).png':
+        raise urllib.error.HTTPError(url, 404, 'Not Found', {}, None)
+    name = name.replace('?fresh=1', '')
     asked.append(name[:-4])
     return THERE[name[:-4]]
 
@@ -67,4 +72,12 @@ with tempfile.TemporaryDirectory() as top:
         'Near (USA) (Rev A) (Unl).png', 'Twin (Japan) (En).png']
     assert asked[-2:] == ['Near (USA) (Rev A)', 'Twin (Japan)'] or \
         asked[-2:] == ['Twin (Japan)', 'Near (USA) (Rev A)'], asked
+
+    # What was put aside stays aside.
+    os.makedirs(os.path.join(art, '_wrong_'))
+    cat = 'The Cat (USA).png'
+    os.rename(os.path.join(art, cat), os.path.join(art, '_wrong_', cat))
+    asked.clear()
+    run(top, '--download', '--near')
+    assert asked == ['Cut Off (USA)'], asked
 print('box art tool: PASS')

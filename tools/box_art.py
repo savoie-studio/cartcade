@@ -9,7 +9,9 @@ The pictures come from the libretro project's public collection. A picture goes
 in a folder called boxart beside its game, under the game's name, where the
 player finds it. A file that is already there is never replaced. Only a picture
 with exactly the game's name, region and all, counts as a match. Near ones go in
-boxart/_to_check_, which the player doesn't look in: move a right one up.
+boxart/_to_check_, which the player doesn't look in: move a right one up. To be
+rid of a wrong picture for good, move it to a folder such as boxart/_wrong_: one
+that is in a folder inside boxart isn't fetched again.
 
 Without --download or --near, only the collection's lists are read. With them,
 the site sees which pictures are asked for.
@@ -19,6 +21,7 @@ import html
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -82,6 +85,12 @@ def games_in(top):
                 yield folder, name, system
 
 
+def pictures_had(art):
+    """The names of the pictures in a boxart folder and the folders inside it."""
+    return {os.path.splitext(file)[0] for _, _, files in os.walk(art) for file in files
+            if file.lower().endswith(PICTURES)}
+
+
 def tags(name):
     """What is in a name's brackets, as a set of its parts."""
     inside = ','.join(re.findall(r'\(([^)]*)\)', name))
@@ -103,11 +112,22 @@ def nearest(name, same_title):
                default=None)
 
 
+def get_picture(url):
+    """A picture that is in the list. The site's cache can go on answering that
+    it doesn't exist, from before it was added; another address goes past it."""
+    try:
+        return get(url, LARGEST)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        return get(url + '?fresh=1', LARGEST)
+
+
 def fetch(job):
     """Downloads one picture. Returns None, or what went wrong."""
     system, picture, target = job
     try:
-        data = get(folder_url(system) + urllib.parse.quote(picture + '.png'), LARGEST)
+        data = get_picture(folder_url(system) + urllib.parse.quote(picture + '.png'))
         if not data.startswith(b'\x89PNG\r\n\x1a\n') or b'IEND' not in data[-16:]:
             raise ValueError('not a whole PNG picture')
         part = target + '.part'
@@ -140,6 +160,7 @@ def main():
     total, missing = 0, []
     for system in systems:
         pictures, by_title = lists[system], defaultdict(list)
+        had = {}
         spelled = {picture.lower(): picture for picture in pictures}
         for picture in pictures:
             by_title[title(picture)].append(picture)
@@ -149,7 +170,9 @@ def main():
                 continue
             count['games'] += 1
             wanted, art = name.translate(AS_LINE), os.path.join(folder, ART)
-            if any(os.path.exists(os.path.join(art, name + end)) for end in PICTURES):
+            if art not in had:
+                had[art] = pictures_had(art)
+            if name in had[art]:
                 count['have'] += 1
             elif match := wanted if wanted in pictures else spelled.get(wanted.lower()):
                 count['exact'] += 1
