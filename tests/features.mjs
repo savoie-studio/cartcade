@@ -113,7 +113,8 @@ const defaults = { nesRegion: 0, nesEdges: false, nesDevice: 'auto', diskAuto: t
   vbColor: 'ff0000' };
 const settings = () => ({ nesRegion: 2, nesEdges: true, nesDevice: 'gun', diskAuto: false,
   vbView: 3, vbColor: 'ffffff', off: ['nes'], lcdColors: { gb: true },
-  mappings: { keyboard: { nes: 1, vb: 2 } }, channelVolumes: { 'nes:Noise': 5, 'vb:Wave 1': 6 } });
+  autofire: { nes: {}, vb: {} }, mappings: { keyboard: { nes: 1, vb: 2 } },
+  channelVolumes: { 'nes:Noise': 5, 'vb:Wave 1': 6 } });
 let s = settings();
 forgetSettings('nes', s, defaults);
 assert.deepEqual([s.nesRegion, s.nesEdges, s.mappings.keyboard.nes, s.vbView], [0, true, 1, 3]);
@@ -124,8 +125,8 @@ assert.deepEqual([s.nesEdges, s.nesDevice, s.mappings, s.channelVolumes], [false
   { keyboard: { vb: 2 } }, { 'vb:Wave 1': 6 }]);
 s = settings();
 forgetSettings('vb', s, defaults);
-assert.deepEqual([s.vbView, s.vbColor, s.mappings.keyboard, s.lcdColors],
-  [0, 'ff0000', { nes: 1 }, { gb: true }]);
+assert.deepEqual([s.vbView, s.vbColor, s.mappings.keyboard, s.lcdColors, s.autofire],
+  [0, 'ff0000', { nes: 1 }, { gb: true }, { nes: {} }]);
 
 // The copy offered before deleting is a backup of that data alone. It has no
 // settings, so importing it changes none.

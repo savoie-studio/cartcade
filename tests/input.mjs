@@ -191,5 +191,21 @@ if (process.argv[2]) {
   rest();
   check(!restarts(read([0, 1, 8, 9, 12])), 'but not with the D-pad held, as on the console');
 }
+// Autofire: at once, then again and again, apart for each player, and only for
+// the chosen buttons. A is bit 4 and B bit 5.
+const rapid = { buttons: ['A'], frames: 2 }, A = 16, B = 32;
+const fired = (masks, n) => Array.from({ length: n }, () => input.repeat(masks, rapid));
+const first = bits => bits.map(([one]) => (one & A ? 'A' : '-')).join('');
+check(first(fired([A, 0], 8)) === 'AA--AA--', 'autofire presses a held button again and again');
+input.repeat([0, 0], rapid);
+check(first(fired([A, 0], 3)) === 'AA-', 'autofire starts with a press');
+input.repeat([0, 0], rapid);
+input.repeat([A, 0], rapid);
+check(fired([A, A], 2).map(m => m.map(v => +!!v).join('')).join() === '11,01',
+  'autofire counts for each player');
+check(fired([B, B], 6).every(m => m[0] === B && m[1] === B), 'autofire leaves other buttons alone');
+const restart = A | B | 0xC00;
+check(fired([restart], 6).every(m => m[0] === restart), 'autofire lets a game be restarted');
+
 console.log(failures ? `${failures} input check(s) failed` : 'Controller input: PASS');
 process.exit(failures ? 1 : 0);

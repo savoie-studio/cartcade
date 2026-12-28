@@ -120,6 +120,9 @@ export function describePadButton(i) { return PAD_BUTTON_NAMES[i] ?? `Button ${i
 // Whether two combinations hold the same keys, in any order.
 const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
 
+// The buttons autofire is offered for, where a system has them.
+export const RAPID_BUTTONS = ['A', 'B', 'X', 'Y', 'L', 'R'];
+
 // A fresh copy of the buttons a keyboard or controller starts with.
 export function defaultMapping(deviceKey, systemId) {
   const [keys, pad] = OWN_DEFAULTS[systemId] ?? [DEFAULT_KEYBOARD, DEFAULT_GAMEPAD];
@@ -168,6 +171,7 @@ export class Input {
     this.capture = null;                 // { resolve, baseline } or a combination capture
     this.shortcuts = [];                 // see above
     this.restarts = [];                  // for each port, see #holdRestart
+    this.rapidFor = [];                  // for each port, see repeat
     this.padDown = new Set();            // "pad index:shortcut index" combinations held
     // After a menu, the controllers do nothing until all their buttons are up,
     // so the press that chose something there isn't a press in the game.
@@ -449,6 +453,25 @@ export class Input {
     });
     this.touch.tapped.clear();
     return out.map((mask, port) => this.#holdRestart(port, mask));
+  }
+
+  // Autofire: presses the chosen buttons again and again while they are held.
+  // Each counts from when it went down, so the first press comes at once. rapid:
+  // { buttons: [names], frames: how many a press lasts, and the gap after it }.
+  // Not with Start and Select held, which would spoil a restart (RESTARTS).
+  repeat(masks, rapid) {
+    return masks.map((mask, port) => {
+      const down = (this.rapidFor[port] ??= {});
+      for (const name of rapid.buttons) {
+        const bit = 1 << BUTTONS.indexOf(name);
+        if (!(mask & bit)) { down[name] = 0; continue; }
+        const at = down[name] ?? 0;
+        down[name] = at + 1;
+        if ((mask & START_SELECT) !== START_SELECT && Math.floor(at / rapid.frames) % 2)
+          mask &= ~bit;
+      }
+      return mask;
+    });
   }
 
   // See RESTARTS. A direction held on the D-pad stops it, as on the console.

@@ -2,7 +2,8 @@
 //
 // backup.json lists every record with its key and points to the files beside
 // it: saves/*.sav and states/*.mstate (each also works with Import save and
-// Import state) and bios/*. Cheats and settings are in backup.json itself;
+// Import state) and bios/*. Cheats, settings and what is kept about each game
+// (its time played and own settings) are in backup.json itself;
 // cheats/*.cht are copies for Import cheats and other emulators, and aren't
 // read back.
 // Library folders aren't included: a browser's access to a folder can't be
@@ -69,7 +70,7 @@ export async function writeZip(files) {
 
 // ---- the backup ----
 
-// data: { saves, states, cheats, bios }, each a list of [key, record] as
+// data: { saves, states, cheats, bios, games }, each a list of [key, record] as
 // storage.js keeps them. Returns a Blob.
 export async function writeBackup(data, settings) {
   const files = [], used = new Set(), names = new Map();
@@ -78,7 +79,7 @@ export async function writeBackup(data, settings) {
     const m = STATE_KEY.exec(key);
     if (m && r.name) names.set(m[1], r.name);
   }
-  for (const [key, r] of data.saves) if (r.name) names.set(key, r.name);
+  for (const [key, r] of [...data.games ?? [], ...data.saves]) if (r.name) names.set(key, r.name);
   // A game's name for its files, without the ending.
   const nameOf = key => (names.get(key) ??
       `${key.split(':')[0]} game ${key.split(':')[1]?.slice(0, 8)}`)
@@ -95,6 +96,7 @@ export async function writeBackup(data, settings) {
     files.push({ name, bytes, date });
     return name;
   };
+  const place = slot => (slot === '0' ? 'last played' : `slot ${slot}`);
   const index = {
     app: 'MULTI_EMU', format: FORMAT, created: Date.now(), settings,
     saves: data.saves.map(([key, { bytes, ...rest }]) =>
@@ -102,11 +104,12 @@ export async function writeBackup(data, settings) {
     states: data.states.map(([key, { bytes, ...rest }]) => {
       const game = STATE_KEY.exec(key)?.[1] ?? key;
       return { key, ...rest,
-          file: add('states', `${nameOf(game)} - slot ${key.split('slot')[1]}`,
+          file: add('states', `${nameOf(game)} - ${place(key.split('slot')[1])}`,
             `.${key.split(':')[0]}.mstate`,
           bytes, rest.created) };
     }),
     cheats: data.cheats.map(([key, list]) => ({ key, name: names.get(key), list })),
+    games: (data.games ?? []).map(([key, r]) => ({ key, ...r })),
     bios: data.bios.map(([key, r]) => ({ key, several: !!r.files,
       files: (r.files ?? [r]).map(({ bytes, ...rest }) =>
           ({ ...rest, file: add('bios', `${key} - ${rest.name}`, '', bytes, rest.added) })) })),
@@ -118,7 +121,8 @@ export async function writeBackup(data, settings) {
   return writeZip(files);
 }
 
-// Reads a backup back into { created, settings, saves, states, cheats, bios }.
+// Reads a backup back into { created, settings, saves, states, cheats, bios,
+// games }; one from before games were kept has none of those.
 // Every file is unpacked and checked first; anything wrong throws.
 export async function readBackup(zip) {
   const wrong = why => new Error(`This backup can't be imported: ${why}.`);
@@ -152,7 +156,7 @@ export async function readBackup(zip) {
     return k;
   };
   const out = { created: +index.created || 0, settings: index.settings, saves: [], states: [],
-    cheats: [], bios: [] };
+    cheats: [], bios: [], games: [] };
   if (typeof out.settings !== 'object' || !out.settings || Array.isArray(out.settings))
     out.settings = null;
   for (const { key: k, file: f, ...rest } of list('saves'))
@@ -168,6 +172,12 @@ export async function readBackup(zip) {
     out.cheats.push([key(k, GAME_KEY),
         cheats.map(c => ({ name: c.name, code: c.code, type: String(c.type ?? 'auto'),
           on: !!c.on }))]);
+  }
+  for (const { key: k, name, lib, seconds, own } of index.games ? list('games') : []) {
+    const text = v => (typeof v === 'string' ? v : undefined);
+    out.games.push([key(k, GAME_KEY), { name: text(name), lib: text(lib),
+      seconds: seconds > 0 ? +seconds : 0,
+      own: own && typeof own === 'object' && !Array.isArray(own) ? own : {} }]);
   }
   for (const { key: k, several, files } of list('bios')) {
     if (!SYSTEMS.some(s => s.id === k) || !Array.isArray(files))

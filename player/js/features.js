@@ -43,6 +43,7 @@ export const FEATURES = [
     needs: ['snes'] },
   { id: 'multitap', name: 'Four Score and multitap', about: 'For three to five players.',
     any: ['nes', 'fds', 'snes'] },
+  { id: 'autofire', name: 'Autofire', about: 'A button held counts as pressed again and again.' },
   { id: 'cheats', name: 'Cheats', about: 'Cheat codes and the value search.' },
   { id: 'tv', name: 'TV view', about: 'Large text, for a controller from the couch.' },
 ];
@@ -122,7 +123,7 @@ export function featuresOfGame({ system, bytes }) {
 
 // ---- what is stored ----
 
-const STORES = ['saves', 'states', 'cheats', 'bios'];
+const STORES = ['saves', 'states', 'cheats', 'bios', 'games'];
 
 // The part of the stored data (lists of [key, record], as storage.js gives
 // them) that belongs to a system or feature, in the same shape. A key starts
@@ -131,10 +132,11 @@ const STORES = ['saves', 'states', 'cheats', 'bios'];
 // state of the game has one either, and a disk BIOS is there, they are left
 // alone and counted in `unsure`.
 export function dataOf(id, data) {
-  const out = { saves: [], states: [], cheats: [], bios: [], unsure: 0 };
+  const out = { saves: [], states: [], cheats: [], bios: [], games: [], unsure: 0 };
   const f = featureById(id), names = new Map();
   const game = key => key.split(':').slice(0, 2).join(':');
-  for (const [key, r] of [...data.states, ...data.saves]) if (r.name) names.set(game(key), r.name);
+  for (const [key, r] of [...data.states, ...data.games ?? [], ...data.saves])
+    if (r.name) names.set(game(key), r.name);
   const disks = data.bios.some(([key]) => key === 'fds');
   const mine = (store, key) => {
     if (id === 'link') return store !== 'bios' && key.endsWith(':2');
@@ -146,7 +148,8 @@ export function dataOf(id, data) {
     if (!name && store === 'cheats' && disks) { out.unsure++; return false; }
     return (id === 'fds') === /\.fds$/i.test(name ?? '');
   };
-  for (const store of STORES) out[store] = data[store].filter(([key]) => mine(store, key));
+  for (const store of STORES)
+    out[store] = (data[store] ?? []).filter(([key]) => mine(store, key));
   return out;
 }
 
@@ -162,6 +165,7 @@ export function forgetSettings(id, settings, defaults) {
   const core = pair ? 'nes' : id;
   if (pair) Object.assign(settings, { nesDevice: defaults.nesDevice, nesEdges: defaults.nesEdges });
   for (const per of Object.values(settings.mappings)) delete per[core];
+  delete settings.autofire[core];
   for (const key of Object.keys(settings.channelVolumes))
     if (key.startsWith(`${core}:`)) delete settings.channelVolumes[key];
 }

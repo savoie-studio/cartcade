@@ -2,6 +2,12 @@
 
 ## Next
 
+- Pick up where you left off: closing a game keeps the place it was at, as Last played in the list of save-state slots. With "Open games where you left off" on, under Save states, games open there by themselves. A newer save you imported or played elsewhere always wins.
+- Delete just what you want: Settings, System, Saved games lists what is stored for each game, and any save, save state, cheat list or time played can go by itself, or several games' at once.
+- Settings for one game: under Game, Only for this game, tick picture, sound, overclock and quicker controls, console, or buttons and accessories. What you change there while the game runs then stays with it, and other games keep the shared settings.
+- Favorites: a star beside each game in the library, with a list of their own there and in the TV view.
+- Time played, shown quietly in the Game panel, the library's tooltips and Saved games. Pauses don't count. It can be cleared for one game or all.
+- Autofire, under Controls: ticked buttons are pressed again and again while held, at a speed you choose. Off until you tick one.
 - Turn off what you don't use: Settings, System, Systems and features has a switch for each system and for features such as the link cable, the e-Reader or cheats. What is turned off disappears with its settings, games, saves and BIOS files, and is back when you turn it on again. The player asks first, says what else goes along, and deletes stored data only if you choose that.
 - Link cable: two Game Boy, Game Boy Color or Game Boy Advance games side by side, for trades, battles and two-player games. Choose the second game under Link cable; F9 changes which one you control, or a second controller plays it. Each game keeps its own save.
 - Game Boy Printer: plug it in under Link cable and print from the game. Camera photos, Pokédex pages and calendars come out as paper you can save as PNG.

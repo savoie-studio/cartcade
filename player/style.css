@@ -270,6 +270,27 @@ button.danger { border-color: #7a3434; color: var(--error); }
 .switches button { flex: none; padding: 3px 10px; font-size: 12.5px; }
 
 /* A question over the page */
+/* Saved games: each opens to its parts. */
+#stored-search { flex: 1; }
+#stored-list, #stored-list ul { list-style: none; margin: 0; padding: 0; }
+#stored-list { max-height: 420px; overflow-y: auto; border-top: 1px solid var(--line); }
+#stored-list:empty { display: none; }
+#stored-list > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+#stored-list > li > input { margin-top: 5px; }
+#stored-list details { flex: 1; min-width: 0; border: 0; padding: 0; }
+#stored-list summary .hint { font-weight: 400; }
+#stored-list ul li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+#stored-list ul span { flex: 1; min-width: 0; }
+#stored-list ul .hint { display: block; }
+#stored-list img { width: 56px; border-radius: 3px; }
+#stored-list ul button { flex: none; padding: 3px 10px; font-size: 12.5px; }
+
 #ask {
   width: min(440px, calc(100vw - 32px));
   padding: 18px 20px;
@@ -360,7 +381,12 @@ button.danger { border-color: #7a3434; color: var(--error); }
   border-radius: 0;
   padding: 7px 4px;
 }
+#lib-list li { display: flex; border-bottom: 1px solid var(--line); }
+#lib-list button:first-child { min-width: 0; border-bottom: 0; }
 #lib-list button:hover { background: var(--panel); }
+#lib-list .star { width: 38px; flex: none; justify-content: center; border-bottom: 0;
+  color: var(--muted); }
+#lib-list .star[aria-pressed="true"] { color: #f0c94c; }
 #lib-list .t { color: var(--text); }
 #lib-list .tags {
   color: var(--muted);

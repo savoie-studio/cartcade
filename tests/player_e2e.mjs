@@ -7,7 +7,8 @@
 // a browser it skips with a note. Set CHROME to the browser's path if it
 // isn't found.
 //
-// Usage: node tests/player_e2e.mjs [player|dist]   (default: both)
+// Usage: node tests/player_e2e.mjs [player|dist] [section]
+//   (default: both builds, every section; a section is one of SECTIONS below)
 import { samples } from './state_samples.mjs';
 import { buildRom as nintendo64 } from './n64_synthetic_rom.mjs';
 import { buildRom as virtualBoy } from './vb_synthetic_rom.mjs';
@@ -1112,11 +1113,13 @@ async function backupChecks(send) {
         q.onsuccess = () => r(q.result);
       });
       const out = {};
-      for (const s of ['saves', 'states', 'cheats', 'bios']) {
+      for (const s of ['saves', 'states', 'cheats', 'bios', 'games']) {
         const k = await get(s, 'getAllKeys'), v = await get(s, 'getAll');
         out[s] = k.map((key, i) => [key, v[i]]).filter(([, v]) => !Array.isArray(v) || v.length); }
       db.close();
-      return JSON.stringify(out, (k, v) => v instanceof Uint8Array ? [...v].join() :
+      // The time played went on after the export.
+      return JSON.stringify(out, (k, v) => k === 'seconds' ? undefined :
+        v instanceof Uint8Array ? [...v].join() :
         // fields in any order
         v && typeof v === 'object' && !Array.isArray(v)
           ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
@@ -1143,7 +1146,9 @@ async function backupChecks(send) {
       light: 200,
       tvCable: 'composite', panelTab: 'system', touchButtons: 'off',
       ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6, off: ['printer'],
-      fastMute: true, vbView: 2, vbColor: 'ffffff', gwView: 1,
+      fastMute: true, resume: true, favorites: ['gb:made up.gb'],
+      autofire: { gb: { buttons: ['A'], frames: 2 } },
+      vbView: 2, vbColor: 'ffffff', gwView: 1,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
       n64Paks: { 'n64:made-up': 'rumble' },
@@ -1459,6 +1464,236 @@ async function menuChecks(send) {
     await press('L3', 'R3'); await choose('Leave'); await press('A'); await sleep(200);
     return box.hidden && !$('panel').hidden && !document.body.classList.contains('tv') &&
       $('pause').textContent === 'Pause';`);
+  return results;
+}
+
+// What is kept about each game: where it was left, its time played, whether it
+// is a favorite, and deleting any of it.
+async function keptChecks(send) {
+  const results = [], rom = Buffer.from(samples().find(s => s.name === 'gb-mbc3-clock').rom)
+    .toString('base64');
+  const tools = `
+    const want = (what, ok) => { if (!ok) throw new Error(what); };
+    const press = async label => {
+      const b = [...$('ask-buttons').children].find(b => b.textContent.startsWith(label));
+      want('no question with ' + label, b); b.click(); await sleep(500);
+    };
+    const records = async store => {
+      const db = await new Promise(r => {
+        const q = indexedDB.open('multi-emu'); q.onsuccess = () => r(q.result);
+      });
+      const s = db.transaction(store).objectStore(store);
+      const get = m => new Promise(r => { const q = s[m](); q.onsuccess = () => r(q.result); });
+      const keys = await get('getAllKeys'), all = await get('getAll');
+      db.close();
+      return Object.fromEntries(keys.map((k, i) => [k, all[i]]));
+    };
+    // Runs the Test system for more than the ten seconds that count.
+    const playOn = async () => {
+      const slider = $('fast-speed');
+      slider.value = 10; slider.dispatchEvent(new Event('input'));
+      $('fast').click(); await sleep(2500); $('fast').click();
+    };
+    const close = async () => { $('close-game').click(); await sleep(700); };
+    const open = async () => { $('test-system').click(); await sleep(700); };
+    const part = (game, label) => {
+      const li = [...$('stored-list').children].find(l => l.textContent.includes(game));
+      return li && [...li.querySelectorAll('ul li')].find(l => l.textContent.includes(label));
+    };
+    const showStored = async () => {
+      $('stored').open = false; await sleep(50); $('stored').open = true; await sleep(300);
+    };`;
+  const check = async (label, body) => {
+    try { results.push([label, await inPage(send, tools + body) === true]); }
+    catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  await check('a quick look keeps no place, and playing on does, with the time played', `
+    $('mute').checked || $('mute').click();
+    await open(); await close();
+    want('nothing yet', !Object.keys(await records('states')).length);
+    await open(); await playOn(); await close();
+    const [[at, place]] = Object.entries(await records('states'));
+    want('a place ' + at, at.endsWith(':slot0') && place.thumb && place.save);
+    want('time', Object.values(await records('games'))[0].seconds > 2);
+    return true;`);
+  await check('it is in the list of slots, and can be loaded but not saved over', `
+    await open();
+    const options = [...$('slot').options];
+    want('listed', options.at(-1).text.startsWith('Last played — ') && options.length === 5 &&
+      $('slot').value === '1');
+    set('slot', '0'); await sleep(200);
+    $('state-save').click(); await sleep(200);
+    want('kept ' + $('status').textContent,
+      $('status').textContent.startsWith('Nothing was saved'));
+    $('state-load').click(); await sleep(300);
+    want('loaded', $('status').textContent === 'Loaded where you left off.');
+    await close();
+    return true;`);
+  await check('games open there only with the setting on, and not once a save is imported', `
+    await open(); want('off', !$('status').textContent.includes('left off')); await close();
+    set('resume', true);
+    await open(); want('on', $('status').textContent.includes('Back where you left off') &&
+      !$('state-undo').disabled);
+    const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(64).fill(7)], 'x.sav'));
+    $('save-import').files = dt.files; $('save-import').dispatchEvent(new Event('change'));
+    await sleep(600);
+    // As if the browser had been ended now, with the older place still there.
+    const db = await new Promise(r => {
+      const q = indexedDB.open('multi-emu'); q.onsuccess = () => r(q.result);
+    });
+    const states = await records('states'), at = Object.keys(states)[0];
+    await close();
+    const t = db.transaction('states', 'readwrite'); t.objectStore('states').put(states[at], at);
+    await new Promise(r => { t.oncomplete = r; }); db.close();
+    await open();
+    want('newer save ' + $('status').textContent, $('status').textContent.includes('is newer'));
+    return true;`);
+  await check('the saved games list deletes one part at a time, not the running game\'s save', `
+    $('state-save').click(); await sleep(500);
+    $('panel-tabs').querySelector('[data-show=system]').click();
+    await showStored();
+    want('busy', part('Test system', 'Game save').querySelector('button').disabled);
+    part('Test system', 'Slot 1').querySelector('button').click(); await sleep(100);
+    await press('Cancel');
+    want('still there', Object.keys(await records('states')).some(k => k.endsWith('slot1')));
+    part('Test system', 'Slot 1').querySelector('button').click(); await sleep(100);
+    await press('Delete');
+    want('gone', !Object.keys(await records('states')).some(k => k.endsWith('slot1')) &&
+      !part('Test system', 'Slot 1') && part('Test system', 'Game save'));
+    await close(); await showStored();
+    part('Test system', 'Game save').querySelector('button').click(); await sleep(100);
+    want('says so', $('ask').textContent.includes('Last played goes with it'));
+    await press('Delete');
+    want('both gone', !Object.keys(await records('saves')).length &&
+      !Object.keys(await records('states')).length);
+    return true;`);
+  await check('a state can be deleted from its slot, and every time played cleared', `
+    await open(); $('state-save').click(); await sleep(500);
+    want('ready', !$('state-delete').disabled);
+    $('state-delete').click(); await sleep(100); await press('Delete');
+    want('empty', $('slot').options[0].text.includes('empty') && $('state-delete').disabled);
+    await close();
+    const games = await records('games');
+    for (const r of Object.values(games)) r.seconds = 4000;
+    const db = await new Promise(r => {
+      const q = indexedDB.open('multi-emu'); q.onsuccess = () => r(q.result);
+    });
+    const t = db.transaction('games', 'readwrite');
+    for (const [k, r] of Object.entries(games)) t.objectStore('games').put(r, k);
+    await new Promise(r => { t.oncomplete = r; }); db.close();
+    await showStored();
+    want('shown', part('Test system', 'Time played').textContent.includes('1 h 6 min'));
+    $('stored-time').click(); await sleep(100); await press('Clear');
+    want('cleared', Object.values(await records('games')).every(r => !r.seconds) &&
+      !part('Test system', 'Time played'));
+    return true;`);
+  await check('ticking several games deletes all of theirs', `
+    const db = await new Promise(r => {
+      const q = indexedDB.open('multi-emu'); q.onsuccess = () => r(q.result);
+    });
+    const t = db.transaction(['saves', 'cheats'], 'readwrite');
+    for (const n of [1, 2, 3]) {
+      t.objectStore('saves').put({ bytes: new Uint8Array(8), updated: 1,
+        name: 'Made ' + n + '.gb' }, 'gb:' + String(n).repeat(64));
+      t.objectStore('cheats').put([{ name: 'x', code: '010238CD', type: 'auto', on: true }],
+        'gb:' + String(n).repeat(64));
+    }
+    await new Promise(r => { t.oncomplete = r; }); db.close();
+    await showStored();
+    const tick = name => [...$('stored-list').children].find(l => l.textContent.includes(name))
+      .querySelector('input').click();
+    tick('Made 1'); tick('Made 3');
+    want('counted ' + $('stored-delete').textContent,
+      $('stored-delete').textContent.includes('2 games'));
+    $('stored-delete').click(); await sleep(200); await press('Delete');
+    want('the other stays', Object.keys(await records('saves')).join() === 'gb:' + '2'.repeat(64) &&
+      Object.keys(await records('cheats')).length === 1);
+    return true;`);
+  await check('a game keeps settings of its own, and other games keep the shared ones', `
+    await open();
+    const own = id => $('own-list').querySelector('[data-own=' + id + ']');
+    const stored = () => JSON.parse(localStorage.getItem('multi-emu-settings'));
+    want('offered', own('picture') && own('controls') && !own('console'));
+    own('picture').click(); own('speed').click(); await sleep(50);
+    want('noted ' + $('own-note').textContent, $('own-note').textContent
+      .startsWith('Only for this game: picture and overclock'));
+    set('filter', 'crt'); set('overclock', '150'); set('audio-filter', 'warm');
+    want('apart', stored().filter === 'sharp' && stored().overclock === 100 &&
+      stored().audioFilter === 'warm');
+    await close();
+    want('shared again', $('filter').value === 'sharp' && $('overclock').value === '100' &&
+      $('audio-filter').value === 'warm' && !$('own-note').textContent);
+    set('filter', 'smooth');
+    await open();
+    want('back', $('filter').value === 'crt' && $('overclock').value === '150' &&
+      shows('filter') && $('own-note').textContent && stored().filter === 'smooth');
+    own('picture').click(); await sleep(100); await press('Cancel');
+    want('still its own', own('picture').checked && $('filter').value === 'crt');
+    own('picture').click(); await sleep(100); await press('Use');
+    want('given up', !own('picture').checked && $('filter').value === 'smooth' &&
+      own('speed').checked && $('overclock').value === '150');
+    await close(); await showStored();
+    part('Test system', 'own settings').querySelector('button').click(); await sleep(100);
+    await press('Delete'); await open();
+    want('forgotten', !own('speed').checked && $('overclock').value === '100');
+    await close();
+    return true;`);
+  await check('autofire is chosen for each button, and can be a game\'s own', `
+    await open(); await sleep(100);
+    const box = name => $('autofire-list').querySelector('[data-button=' + name + ']');
+    want('offered', box('A') && box('B') && !box('START') && !box('UP'));
+    box('A').click(); await sleep(50);
+    want('kept', JSON.stringify(JSON.parse(localStorage.getItem('multi-emu-settings')).autofire) ===
+      '{"test":{"buttons":["A"],"frames":3}}');
+    $('own-list').querySelector('[data-own=controls]').click(); await sleep(50);
+    box('B').click(); await sleep(50);
+    want('its own', JSON.parse(localStorage.getItem('multi-emu-settings')).autofire.test
+      .buttons.join() === 'A');
+    await close();
+    want('shared again', box('A').checked && !box('B').checked);
+    await open(); want('back', box('B').checked);
+    $('own-list').querySelector('[data-own=controls]').click(); await sleep(100);
+    await press('Use'); box('A').click(); await close();
+    return true;`);
+  await check('a Game Boy game can have a console of its own', `
+    const give = async name => {
+      const dt = new DataTransfer(), bytes = Uint8Array.from(atob('${rom}'), c => c.charCodeAt(0));
+      bytes[0x7FF0] = name.charCodeAt(0);
+      dt.items.add(new File([bytes], name));
+      $('file').files = dt.files; $('file').dispatchEvent(new Event('change')); await sleep(900);
+    };
+    await give('one.gb');
+    $('own-list').querySelector('[data-own=console]').click(); await sleep(50);
+    set('gb-model', '4');                      // shown on a television
+    await give('two.gb');
+    want('the other', $('gb-model').value === '0' && !shows('filter'));
+    await give('one.gb');
+    want('its own', $('gb-model').value === '4' && shows('filter'));
+    await close();
+    want('shared', $('gb-model').value === '0');
+    return true;`);
+  await check('favorites are starred in the library, listed apart, and cleared', `
+    const dt = new DataTransfer(), bytes = Uint8Array.from(atob('${rom}'), c => c.charCodeAt(0));
+    bytes.set([0xCE, 0xED, 0x66], 0x104);
+    const files = ['Alpha.gb', 'Beta.gb', 'Gamma.gb'].map(n => new File([bytes], n));
+    files.forEach(f => Object.defineProperty(f, 'webkitRelativePath',
+      { value: 'Games/' + f.name }));
+    Object.defineProperty($('lib-add-input'), 'files', { value: files, configurable: true });
+    $('lib-add-input').dispatchEvent(new Event('change')); await sleep(600);
+    if ($('library').hidden) $('library-toggle').click();
+    const star = n => $('lib-list').querySelectorAll('.star')[n];
+    star(1).click(); star(2).click(); await sleep(50);
+    const tab = () => [...$('lib-kinds').children].find(b => b.textContent.startsWith('Favorites'));
+    want('counted', tab().textContent === 'Favorites (2)');
+    tab().click();
+    const names = () => [...$('lib-list').querySelectorAll('.t')].map(e => e.textContent).join();
+    want('listed ' + names(), names() === 'Beta,Gamma');
+    star(0).click(); want('taken out', names() === 'Gamma');
+    await showStored();
+    $('stored-stars').click(); await sleep(100); await press('Clear');
+    want('none', !tab() && names() === 'Alpha,Beta,Gamma' &&
+      !JSON.parse(localStorage.getItem('multi-emu-settings')).favorites.length);
+    return true;`);
   return results;
 }
 
@@ -1925,13 +2160,19 @@ async function pageChecks(send) {
 // for the short diskChecks: with more browsers at once the waits in the checks
 // are too short.
 const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockChecks, extrasChecks,
-  menuChecks, touchChecks, diskChecks];
+  menuChecks, touchChecks, diskChecks, keptChecks];
 async function checkBuild(target) {
   const dir = target === 'dist' ? join(root, 'dist') : join(root, 'player');
   const page = target === 'dist' ? 'MULTI_EMU.html' : 'index.html';
   if (!existsSync(join(dir, page)))
     return { text: `SKIP ${target}: ${page} not built (run ./build.sh)`, failed: 0 };
   const server = await serve(dir), url = `http://127.0.0.1:${server.address().port}/${page}`;
+  if (process.argv[3]) {
+    const one = [...SECTIONS, linkChecks].find(s => s.name === process.argv[3]);
+    const results = await inBrowser(url, one);
+    server.close();
+    return report(target, page, results);
+  }
   const runs = [...SECTIONS.map(s => inBrowser(url, s)), soundChecks(url)];
   const link = () => inBrowser(url, linkChecks);
   runs.push(runs[SECTIONS.indexOf(diskChecks)].then(link, link));
@@ -1940,6 +2181,11 @@ async function checkBuild(target) {
   const results = done.flatMap((d, i) => d.status === 'fulfilled' ? d.value
     : [[`${[...SECTIONS, soundChecks, linkChecks][i].name} broke off: ` +
       `${d.reason?.stack ?? d.reason}`, false]]);
+  return report(target, page, results);
+}
+
+// A build's results as text, and how many failed.
+function report(target, page, results) {
   return { text: [`== ${target}/${page}`,
     ...results.map(([label, ok]) => `${ok ? 'pass' : 'FAIL'}  ${label}`)].join('\n'),
     failed: results.filter(([, ok]) => !ok).length };

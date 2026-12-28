@@ -8,11 +8,13 @@ import { FEATURES, SYSTEM_COUNT, nameOf, listed, isOn, goesWith, lessWithout, wa
   featuresOfName, featuresOfGame, dataOf, forgetSettings } from './features.js';
 import { GW_VIEWS, gwPicture } from './gw.js';
 import { CORE_INFO } from './cores.js';
-import { readGameFile, hashBytes, listZip, isGwArtwork } from './rom.js';
+import { readGameFile, hashBytes, listZip, isGwArtwork, crc32 } from './rom.js';
 import { saves, states, biosFiles, library, cheats, loadSettings, saveSettings, download, eraseAll,
-  everything, recent } from './storage.js';
+  everything, nothing, games, recent } from './storage.js';
+import { OWN_GROUPS, ownGroup, keysOf, takeGroup, putOn, takeOff, sharedOf,
+  ownOf } from './own.js';
 import { writeBackup, readBackup } from './backup.js';
-import { Input, BUTTONS, buttonLabel, STICK_BITS, KEYBOARD, padKey, describeBinding,
+import { Input, BUTTONS, RAPID_BUTTONS, buttonLabel, STICK_BITS, KEYBOARD, padKey, describeBinding,
   describePadButton } from './input.js';
 import { TouchPad } from './touch.js';
 import { ACCESSORIES, accessoryFor, Pointer } from './accessories.js';
@@ -29,6 +31,12 @@ import { parseCodes, writeCht, readCht, exampleCodes, GBA_FORMATS,
     CheatEngine, MemorySearch, SEARCH_TESTS, addressText, holdCode } from './cheats.js';
 
 const SLOTS = 4;
+// The slot that isn't for the user to save to: where the game was last left.
+const LAST = 0;
+// How long (seconds) a game must run before where it is counts as a place to
+// come back to, so a quick look at a game doesn't replace the last one.
+const LAST_AFTER = 10;
+const KEEP_INTERVAL_MS = 60000;
 const SAVE_INTERVAL_MS = 2000;
 // The settings a new user starts with; what the user changed is read over them
 // (storage.js). filter is for the consoles played on a television, and
@@ -37,7 +45,8 @@ const SAVE_INTERVAL_MS = 2000;
 // mappings is laid out as input.js says and hotkeys as Shortcuts below;
 // lcdColors is kept for each system, channelVolumes for each sound channel,
 // and the n64 ones for each game. off lists the systems and features that are
-// turned off (features.js).
+// turned off (features.js), and favorites the library's games as favoriteId
+// names them.
 const DEFAULTS = {
   filter: 'sharp', handheldFilter: '', integerScale: false, trimEdges: false,
   lcdColors: {}, tvCable: 'off', ghosting: false, ownLook: {},
@@ -47,14 +56,28 @@ const DEFAULTS = {
   diskAuto: true,
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
-  fastMute: false, vbView: 0, vbColor: 'ff0000', gwView: 0, off: [],
+  fastMute: false, vbView: 0, vbColor: 'ff0000', gwView: 0, off: [], resume: false,
+  favorites: [], autofire: {},
 };
 // Fast forward's speeds, in times normal.
 const FAST_MIN = 2, FAST_MAX = 10;
 
 const $ = id => document.getElementById(id);
 const settings = loadSettings(DEFAULTS);
-const persist = () => saveSettings(settings);
+// While a game with settings of its own runs, those are in `settings`, and this
+// has the shared ones they stand in for (own.js); null otherwise.
+let held = null;
+const shared = () => (held ? sharedOf(settings, held) : settings);
+// Stores the settings, each where it belongs. A game's record is written once
+// its changes have settled.
+let recordTimer = 0;
+function persist() {
+  saveSettings(shared());
+  if (!held || !session?.record) return;
+  session.record.own = ownOf(settings, held);
+  clearTimeout(recordTimer);
+  recordTimer = setTimeout(storeRecord, 500);
+}
 // Whether a system or feature is on.
 const enabled = id => isOn(id, settings.off);
 settings.fastSpeed = Math.max(FAST_MIN,
@@ -143,29 +166,33 @@ async function startGame({ name, bytes, system, from, gw = null }) {
   const bios = await loadBios(core, system);
   core = bios.core;
   const biosNote = bios.note;
-  core.setModel(gbModel());
-  const setRegion = () => {
-    if (system.id === 'nes') core.setRegion(nesRegion(bytes, name, settings.nesRegion));
+  const hash = await hashBytes(bytes);
+  const gameKey = `${core.info.system_id}:${hash}`;
+  const record = await readRecord(gameKey, name, from);
+  // The game before this one may still run, with settings of its own on.
+  const choices = { ...shared() };
+  takeOwn(choices, record, core.info.system_id);
+  core.setModel(gbModel(choices.gbModel));
+  const setRegion = (region = settings.nesRegion) => {
+    if (system.id === 'nes') core.setRegion(nesRegion(bytes, name, region));
   };
-  setRegion();
+  setRegion(choices.nesRegion);
   core.loadRom(bytes);
   if (gw) {
     status(`Drawing ${splitName(name).title}…`);
-    await drawGw(core, Object.assign(gw, { program: bytes }));
+    await drawGw(core, Object.assign(gw, { program: bytes }), choices.gwView);
   }
-  const hash = await hashBytes(bytes);
-  const gameKey = `${core.info.system_id}:${hash}`;
 
   if (!await closeGame()) {
     status(`Kept ${session.name} running: its save is not stored yet.`, 'error');
     return;
   }
 
-  let lastSave = null;
+  let lastSave = null, kept = null;
   let saveNote = '', clockAt = Date.now(), saveUnread = false;
   if (core.saveRamSize()) {
     try {
-      const rec = await saves.get(gameKey);
+      const rec = kept = await saves.get(gameKey);
       if (rec?.bytes) {
         const fit = fitSave(rec.bytes, core.saveRamSize());
         core.setSaveRam(fit.bytes);
@@ -191,8 +218,12 @@ async function startGame({ name, bytes, system, from, gw = null }) {
     features: featuresOfGame({ system, bytes }), undo: null, clockAt,
     ports: core.info.ports, setRegion,
     lcdFor: () => system.lcdColors?.(bytes, gbModel()) ?? null,
+    record, ran: 0, resumed: false,
     saveFailed: false, saveUnread, link: null, printer: null, reader: null,
     cards: new CardStack(), carts: [null, null, null, null] };
+  if (settings.slot === LAST) settings.slot = 1;
+  held = takeOwn(settings, record, core.info.system_id);
+  showSettings();
   if (syncClock() >= 60) saveNote += 'Its clock caught up with the time since you last played. ';
   chooseScreen();
   showSaveWarning();
@@ -209,6 +240,7 @@ async function startGame({ name, bytes, system, from, gw = null }) {
   }
   applyPaks();
   if (!$('library').hidden) { lib.pausedGame = false; showLibrary(false); }
+  if (settings.resume && !saveUnread) saveNote += await goBack(kept);
   if (gw?.note) saveNote += gw.note + ' ';
   input.systemId = core.info.system_id;
   video.aspect = core.info.par_num / core.info.par_den;
@@ -233,15 +265,15 @@ async function startGame({ name, bytes, system, from, gw = null }) {
 // Gives the core a Game & Watch game's picture. gw: { program, drawings,
 // across } (readGwGame), artwork: a file or null; gets a note for the user. The
 // game plays without its artwork, and even without its picture.
-async function drawGw(core, gw) {
+async function drawGw(core, gw, view = settings.gwView) {
   const use = async file => {
     const zip = file && new Uint8Array(await file.arrayBuffer());
-    const { bytes, artwork } = await gwPicture(gw, zip, settings.gwView);
+    const { bytes, artwork } = await gwPicture(gw, zip, view);
     core.setPicture(bytes);
     return artwork;
   };
   try {
-    gw.note = await use(gw.artwork) || settings.gwView === 2 ? ''
+    gw.note = await use(gw.artwork) || view === 2 ? ''
       : 'No artwork for this game: see System, Game & Watch.';
   } catch (err) {
     console.error(err);
@@ -337,7 +369,11 @@ async function closeGame() {
     if (session.saveFailed) exportSave();
     for (const cart of session.carts) if (cart?.saveFailed) exportCartSave(cart);
   }
+  paused = true;                       // so it stays as its save has it
   noteRecent(true);
+  await Promise.all([keepPlace(), storeRecord()]);
+  clearTimeout(recordTimer);
+  if (held) { takeOff(settings, held); held = null; showSettings(); }
   session = null;
   fast = false;
   applyMute();
@@ -390,6 +426,7 @@ function loop(t) {
   }
   const dt = last ? Math.min(250, t - last) : 0;
   last = t;
+  if (session.record) session.record.seconds += dt / 1000;
   if (dt > 4 && dt < 50) {
     refresh.gaps.push(dt);
     if (refresh.gaps.length > 60) refresh.gaps.shift();
@@ -427,8 +464,10 @@ function loop(t) {
   const budget = Math.min(refresh.ms || 16, 16) * 0.66;
   soundDue = fast ? Math.min(soundDue + dt, 100) : 0;
   let ran = 0;
+  const rapid = enabled('autofire') ? rapidOn(core.info.system_id) : null;
   while (ran < due && ran < 4 * speed && !(fast && ran && performance.now() - began > budget)) {
-    const masks = input.poll(core.info.system_id, link ? 2 : core.info.ports);
+    let masks = input.poll(core.info.system_id, link ? 2 : core.info.ports);
+    if (rapid) masks = input.repeat(masks, rapid);
     if (link) {
       if (link.second) masks.reverse();
       link.core.setInput(0, masks.pop() & core.info.buttons);
@@ -461,6 +500,7 @@ function loop(t) {
     ran++;
     meter.frames++;
   }
+  session.ran += ran / core.fps;
   if (due > ran) acc = 0; // fell far behind: skip rather than rush
   // Show the last frame, or the one after it with quicker controls.
   if (ran) {
@@ -673,6 +713,67 @@ function baseName() {
   return (session?.name || 'game').replace(/\.[^.]+$/, '');
 }
 
+// ------------------------------------------------------------ what is kept about a game
+// The game's record (storage.js) with its time played. null if the storage
+// can't be read: then nothing is written over what may be there.
+async function readRecord(key, name, from) {
+  try {
+    const { seconds = 0, own = {}, lib: at } = await games.get(key) ?? {};
+    return { name, lib: from?.kind ? favoriteId(from) : at, seconds, own };
+  } catch { return null; }
+}
+
+// Puts the settings a game's record has of its own into `into`, and returns what
+// was there, as own.js needs it: null if there are none.
+function takeOwn(into, record, system) {
+  return Object.keys(record?.own ?? {}).length ? putOn(into, record.own, system) : null;
+}
+
+// Stores the running game's record.
+async function storeRecord() {
+  const { record, gameKey } = session ?? {};
+  if (!record) return;
+  try { await games.put(gameKey, record); } catch (err) { console.error(err); }
+  $('played').textContent = playedText(record.seconds);
+}
+
+// "Played for 3 h 20 min", or '' for less than a minute.
+function timeText(seconds) {
+  const min = Math.floor(seconds / 60), h = Math.floor(min / 60);
+  return !min ? '' : h ? `${h} h${min % 60 ? ` ${min % 60} min` : ''}` : `${min} min`;
+}
+const playedText = seconds => (timeText(seconds) ? `Played for ${timeText(seconds)}` : '');
+
+// Keeps the place the game is at, in a slot of its own. With two consoles
+// linked there is none, as a state holds one.
+async function keepPlace() {
+  const s = session;
+  if (!s || s.link || (s.ran < LAST_AFTER && !s.resumed)) return;
+  try {
+    const { core } = s, save = core.saveRamSize() ? crc32(core.saveRam()) : 0;
+    await states.put(`${s.gameKey}:slot${LAST}`, {
+      bytes: tagState(core.saveState(), s.hash, s.clockAt), save,
+      thumb: thumbnail(core.video()), created: Date.now(), name: s.name });
+    if (s === session) refreshSlots();
+  } catch (err) { console.error(err); }
+}
+
+// Goes back to that place as a game opens. Not if the game's save has changed
+// since (`kept` is its record): it was imported, or played on elsewhere, and
+// the older place would undo that. Returns a note for the user.
+async function goBack(kept) {
+  try {
+    const place = await states.get(slotKey(LAST));
+    if (!place) return '';
+    if (kept?.bytes && place.save !== crc32(kept.bytes) && kept.updated > place.created)
+      return 'Started from the beginning, because its save is newer than where you left off. ';
+    loadStateBytes(place.bytes, 'where you left off', place.created);
+    session.resumed = true;
+    return 'Back where you left off. ';
+  } catch (err) { return `It couldn't go back to where you left off: ${err.message} `; }
+}
+setInterval(() => { if (session && !paused) { keepPlace(); storeRecord(); } }, KEEP_INTERVAL_MS);
+
 // ------------------------------------------------------------ save states
 function slotKey(slot = settings.slot) { return `${session.gameKey}:slot${slot}`; }
 
@@ -682,16 +783,17 @@ function slotKey(slot = settings.slot) { return `${session.gameKey}:slot${slot}`
 let slotsDrawn = 0;
 async function refreshSlots() {
   const call = ++slotsDrawn;
-  const keys = session ? Array.from({ length: SLOTS }, (_, i) => slotKey(i + 1)) : [];
+  const slots = [...Array.from({ length: SLOTS }, (_, i) => i + 1), LAST];
+  const keys = session ? slots.map(slotKey) : [];
   const recs = keys.length ? await states.getMany(keys).catch(() => []) : [];
   if (call !== slotsDrawn) return;
   const sel = $('slot');
   const thumb = $('slot-thumb');
   sel.replaceChildren();
-  for (let i = 1; i <= SLOTS; i++) {
-    let label = `Slot ${i}`;
+  slots.forEach((i, at) => {
+    let label = slotName(i);
     if (session) {
-      const rec = recs[i - 1];
+      const rec = recs[at];
       label += rec ? ` — ${new Date(rec.created).toLocaleString()}` : ' — empty';
       if (i === settings.slot) {
         thumb.hidden = !rec?.thumb;
@@ -699,8 +801,28 @@ async function refreshSlots() {
       }
     }
     sel.add(new Option(label, String(i), false, i === settings.slot));
-  }
+  });
   if (!session) thumb.hidden = true;
+  $('state-delete').disabled = !recs[slots.indexOf(settings.slot)];
+}
+
+// A slot as the user reads it.
+const slotName = slot => (slot === LAST ? 'Last played' : `Slot ${slot}`);
+
+// Deletes the state in the chosen slot, after asking.
+async function deleteState() {
+  const key = session && slotKey(), slot = settings.slot;
+  if (!key) return;
+  const yes = await ask({ title: `Delete the state in ${slotName(slot)}?`,
+    text: [slot === LAST && 'The next one is kept when you close the game.',
+      'This can\'t be undone. The game\'s own save stays.'],
+    buttons: [{ label: 'Delete', value: true, danger: true }] });
+  if (!yes) return;
+  try {
+    await everything.remove({ ...nothing(), states: [[key]] });
+    status(`${slotName(slot)} is empty now.`, 'ok');
+  } catch (err) { fail(err); }
+  refreshSlots();
 }
 
 // Puts the machine in the chosen slot, with a small picture of it.
@@ -713,6 +835,11 @@ function statesAllowed() {
 
 async function saveState() {
   if (!statesAllowed()) return;
+  if (settings.slot === LAST) {
+    status('Nothing was saved: Last played is kept by itself. Choose another slot to save to.',
+      'error');
+    return;
+  }
   try {
     const { core } = session;
     const bytes = tagState(core.saveState(), session.hash, session.clockAt);
@@ -743,8 +870,9 @@ async function loadState() {
   if (!statesAllowed()) return;
   try {
     const rec = await states.get(slotKey());
-    if (!rec) { status(`Slot ${settings.slot} is empty.`); return; }
-    loadStateBytes(rec.bytes, `slot ${settings.slot}`, rec.created);
+    if (!rec) { status(`${slotName(settings.slot)} is empty.`); return; }
+    loadStateBytes(rec.bytes, settings.slot === LAST ? 'where you left off'
+      : `slot ${settings.slot}`, rec.created);
   } catch (err) { fail(err); }
 }
 
@@ -795,6 +923,7 @@ function renderControls() {
   $('device-label').textContent = two ? 'Device 1' : 'Device';
   $('device-note').hidden = !input.layoutUnknown(d1.value, systemId);
   renderMapping($('mapping'), d1.value, systemId, mask);
+  renderAutofire(systemId, mask);
   if (!two) return;
 
   const d2 = $('device2');
@@ -820,6 +949,39 @@ function renderControls() {
   $('mapping2').hidden = $('mapping2-buttons').hidden = !pad2;
   $('device2-note').hidden = !pad2 || !input.layoutUnknown(padKey(pad2), systemId);
   if (pad2) renderMapping($('mapping2'), padKey(pad2), systemId, mask);
+}
+
+// A system's autofire, as Input.repeat needs it: null if no button has it.
+function rapidOn(systemId) {
+  const { buttons, frames } = settings.autofire[systemId] ?? {};
+  return Array.isArray(buttons) && buttons.length ? { buttons, frames: frames > 0 ? frames : 3 }
+    : null;
+}
+
+// Its checkboxes, one for each button that can have it, and the speed.
+function renderAutofire(systemId, mask) {
+  const now = settings.autofire[systemId] ?? {}, buttons = now.buttons ?? [];
+  const change = to => {
+    settings.autofire[systemId] = { buttons, frames: +$('autofire-speed').value, ...to };
+    if (!settings.autofire[systemId].buttons.length) delete settings.autofire[systemId];
+    persist();
+    renderControls();
+  };
+  $('autofire-list').replaceChildren(...RAPID_BUTTONS
+    .filter(name => mask >> BUTTONS.indexOf(name) & 1).map(name => {
+      const label = document.createElement('label'), box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = buttons.includes(name);
+      box.dataset.button = name;
+      box.onchange = () => change({ buttons: RAPID_BUTTONS.filter(n =>
+        (n === name ? box.checked : buttons.includes(n))) });
+      label.append(box, ` ${buttonLabel(name, systemId)}`);
+      return label;
+    }));
+  $('autofire-speed').value = String(now.frames ?? 3);
+  if ($('autofire-speed').selectedIndex < 0) $('autofire-speed').value = '3';
+  $('autofire-speed').disabled = !buttons.length;
+  $('autofire-speed').onchange = () => change({});
 }
 
 // One device's buttons as a table, each with what is mapped to it, Set to
@@ -1667,11 +1829,13 @@ function updateUi() {
   $('gw-note').textContent = session?.gw?.note ?? '';
   $('game-title').textContent = on ? `${consoleName()} — ${session.name}` : '';
   $('now-playing').textContent = on ? splitName(session.name).title : '';
+  $('played').textContent = playedText(session?.record?.seconds ?? 0);
   $('screen').setAttribute('aria-label',
       on ? `Game screen: ${session.core.info.system_name}, ` +
         `${session.name}${paused ? ', paused' : ''}`
       : 'Game screen: no game loaded');
   renderSaveInfo();
+  renderOwn();
 }
 
 // Fills every setting's control with its stored value, and stores and applies
@@ -1849,6 +2013,10 @@ function initSettingsUi() {
     applyAccessory();
     renderControls();
   };
+  const resume = $('resume');
+  resume.checked = settings.resume;
+  resume.onchange = () => { settings.resume = resume.checked; persist(); };
+
   const da = $('disk-auto');
   da.checked = settings.diskAuto;
   da.onchange = () => {
@@ -1990,9 +2158,10 @@ $('backup-export').onclick = async ev => {
       throw new Error(`Nothing was exported: the save for ${session.name} could not be stored ` +
         `first. Use Export save for it.`);
     status('Making the backup…');
+    await Promise.all([keepPlace(), storeRecord()]);
     const data = await everything.read();
     data.cheats = data.cheats.filter(([, list]) => list.length);
-    const zip = await writeBackup(data, settings);
+    const zip = await writeBackup(data, shared());
     const d = new Date(), two = n => String(n).padStart(2, '0');
     const day = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
     download(zip, `multi-emu-backup-${day}.zip`);
@@ -2018,12 +2187,13 @@ $('backup-import').onchange = async ev => {
     const replaced = [], newer = [];
     for (const [store, label, date] of [['saves', 'game save', 'updated'],
         ['states', 'save state', 'created'],
-          ['cheats', 'cheat list'], ['bios', 'system\'s BIOS files']]) {
+          ['cheats', 'cheat list'], ['bios', 'system\'s BIOS files'],
+          ['games', 'game\'s time played and own settings']]) {
       const mine = new Map(here[store]);
       const same = data[store].filter(([k]) => mine.has(k));
       if (same.length)
         replaced.push(counted(same.length, label,
-          store === 'bios' ? 'systems\' BIOS files' : undefined));
+          { bios: 'systems\' BIOS files', games: 'games\' time played and own settings' }[store]));
       const later = date ? same.filter(([k, r]) => mine.get(k)[date] > r[date]).length : 0;
       if (later) newer.push(counted(later, label));
     }
@@ -2044,6 +2214,10 @@ $('backup-import').onchange = async ev => {
     }
     if (!await closeGame()) { status('Import canceled. Nothing was changed.'); return; }
     updateUi();
+    // Where a game was left goes with the save it had then.
+    const places = new Set(data.states.map(([key]) => key));
+    await everything.remove({ ...nothing(), states: data.saves
+      .map(([key]) => [`${key}:slot${LAST}`]).filter(([key]) => !places.has(key)) });
     await everything.write(data);
     if (data.settings) {
       const known = Object.fromEntries(Object.entries(data.settings)
@@ -2064,8 +2238,8 @@ $('backup-import').onchange = async ev => {
 // Reset everything.
 $('factory-reset').onclick = async () => {
   if (!confirm('Delete everything this player keeps in this browser?\n\n' +
-               'Game saves, save states, cheats, BIOS files, controller mappings, shortcuts and ' +
-               'video and audio settings are all deleted, and the player starts over as new. ' +
+               'Game saves, save states, cheats, time played, favorites, BIOS files, controller ' +
+               'mappings, shortcuts and video and audio settings are all deleted, and the player starts over as new. ' +
                'This can\'t be undone.')) return;
   session = null;            // closes the game without storing its save
   try { await eraseAll(); }
@@ -2094,6 +2268,7 @@ $('slot').onchange = ev => { settings.slot = +ev.target.value; persist(); refres
 $('state-save').onclick = $('quick-save').onclick = saveState;
 $('state-load').onclick = $('quick-load').onclick = loadState;
 $('state-undo').onclick = undoLoad;
+$('state-delete').onclick = deleteState;
 $('state-export').onclick = () => {
   if (!statesAllowed()) return;
   try {
@@ -2906,9 +3081,11 @@ for (const type of ['pointerdown', 'pointerup', 'keydown'])
 // Pause while the tab is hidden; resume when it returns.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    if (session && !paused) { autoPaused = true; setPaused(true); }
     flushSave(false);
     noteRecent(true);
-    if (session && !paused) { autoPaused = true; setPaused(true); }
+    keepPlace();
+    storeRecord();
   } else if (autoPaused) {
     autoPaused = false;
     setPaused(false);
@@ -2956,11 +3133,20 @@ new ResizeObserver(() => video.redraw()).observe(screenEl);
 // pick: { kinds, choose, title } while choosing a Transfer Pak's or a linked game; pausedGame: the
 // library paused the game, so closing it lets the game go on.
 const lib = { folders: [], files: new Map(), kind: 'all', shown: 0, list: [], pausedGame: false,
-  pick: null };
+  pick: null, played: new Map() };
 const LIB_PAGE = 300;
 const KIND_SHORT = { nes: 'NES', fds: 'FDS', gb: 'GB', gbc: 'GBC', gba: 'GBA', snes: 'SNES',
   n64: 'N64', vb: 'VB', gw: 'G&W', pm: 'MINI' };
 const canPickFolder = typeof window.showDirectoryPicker === 'function';
+// A library game as settings.favorites and the records of games know it. Not by
+// its place, so it stays one when the folder moves.
+const favoriteId = g => `${g.kind}:${g.name}`;
+const isFavorite = g => settings.favorites.includes(favoriteId(g));
+function setFavorite(g, on) {
+  settings.favorites = settings.favorites.filter(id => id !== favoriteId(g))
+    .concat(on ? favoriteId(g) : []);
+  persist();
+}
 // Whether a library game is shown: what it belongs to is turned on.
 const shownGame = g => featuresOfName(g.kind, g.name).every(enabled);
 $('lib-add').hidden = !canPickFolder;
@@ -2974,7 +3160,12 @@ function showLibrary(on) {
   $('library-toggle').classList.toggle('active', on);
   if (on && session && !paused) { lib.pausedGame = true; setPaused(true); }
   if (!on && lib.pausedGame) { lib.pausedGame = false; if (session) setPaused(false); }
-  if (on) renderLibrary();
+  if (on) { renderLibrary(); readPlayed(); }
+}
+// Fills lib.played: how long each library game was played, by favoriteId.
+async function readPlayed() {
+  const all = await games.all().catch(() => []);
+  lib.played = new Map(all.filter(r => r.lib).map(r => [r.lib, r.seconds]));
 }
 $('library-toggle').onclick = () => { lib.pick = null; showLibrary($('library').hidden); };
 $('lib-close').onclick = () => showLibrary(false);
@@ -3146,7 +3337,8 @@ function renderLibrary() {
   }
   const all = lib.folders.flatMap(f => f.games.map(g => ({ ...g, folder: f })))
       .filter(g => shownGame(g) && (!lib.pick || lib.pick.kinds.includes(g.kind)));
-  if (!all.some(g => g.kind === lib.kind)) lib.kind = 'all';
+  const stars = all.filter(isFavorite).length;
+  if (lib.kind === 'stars' ? !stars : !all.some(g => g.kind === lib.kind)) lib.kind = 'all';
   $('lib-pick').hidden = !lib.pick;
   $('lib-pick').textContent = lib.pick?.title ?? '';
   const kinds = $('lib-kinds');
@@ -3160,6 +3352,7 @@ function renderLibrary() {
   };
   if (all.length) {
     tab('all', 'All', all.length);
+    if (stars) tab('stars', 'Favorites', stars);
     for (const k of KINDS) {
       const n = all.filter(g => g.kind === k.id).length;
       if (n) tab(k.id, k.name, n);
@@ -3173,7 +3366,8 @@ function renderLibrary() {
 function renderGames() {
   const q = $('lib-search').value.trim().toLowerCase();
   const words = q ? q.split(/\s+/) : [];
-  lib.list = lib.all.filter(g => (lib.kind === 'all' || g.kind === lib.kind) &&
+  lib.list = lib.all.filter(g => (lib.kind === 'all' || g.kind === lib.kind ||
+      (lib.kind === 'stars' && isFavorite(g))) &&
     words.every(w => g.name.toLowerCase().includes(w)));
   if (lib.folders.length > 1)
     lib.list.sort((a, b) => a.name.localeCompare(b.name, undefined,
@@ -3204,7 +3398,10 @@ function moreGames() {
   for (let i = lib.shown; i < end; i++) {
     const g = lib.list[i], { title, tags } = splitName(g.name);
     const li = document.createElement('li'), b = document.createElement('button');
-    b.title = `${g.folder.name}/${g.path}`;
+    b.onpointerenter = () => {
+      b.title = [`${g.folder.name}/${g.path}`, playedText(lib.played.get(favoriteId(g)) ?? 0)]
+        .filter(Boolean).join('\n');
+    };
     const t = document.createElement('span');
     t.className = 't'; t.textContent = title;
     const tg = document.createElement('span');
@@ -3213,7 +3410,25 @@ function moreGames() {
     k.className = `kind kind-${g.kind}`; k.textContent = KIND_SHORT[g.kind];
     b.append(t, tg, k);
     b.onclick = () => playFromLibrary(g);
-    li.append(b);
+    const star = document.createElement('button');
+    star.className = 'star';
+    star.setAttribute('aria-label', `Favorite: ${title}`);
+    const show = () => {
+      const on = isFavorite(g);
+      star.textContent = on ? '★' : '☆';
+      star.title = on ? 'Take it out of the favorites' : 'Add it to the favorites';
+      star.setAttribute('aria-pressed', String(on));
+    };
+    star.onclick = () => {
+      const at = ul.scrollTop, shown = lib.shown;
+      setFavorite(g, !isFavorite(g));
+      show();
+      renderLibrary();                      // the count, and the list of favorites
+      while (lib.shown < Math.min(shown, lib.list.length)) moreGames();
+      ul.scrollTop = at;
+    };
+    show();
+    li.append(b, star);
     ul.append(li);
   }
   lib.shown = end;
@@ -3246,7 +3461,8 @@ async function playFromLibrary(g) {
     return;
   }
   // Hides the library once the game starts.
-  await openFile(file, { folder: g.folder.name, path: g.path, name: g.name }, beside);
+  await openFile(file, { folder: g.folder.name, path: g.path, name: g.name, kind: g.kind },
+    beside);
 }
 
 // ------------------------------------------------------- the big menu
@@ -3323,6 +3539,7 @@ function menuRows() {
           settings.slot = +otherChoice(slot, by);
           slot.value = String(settings.slot);
           persist();
+          refreshSlots();
         } },
       ...(session.core.diskSides() ? [{ label: 'Disk',
         value: $('disk-side').selectedOptions[0]?.text ?? '',
@@ -3346,6 +3563,9 @@ function menuRows() {
       box.dispatchEvent(new Event('input'));
       box.dispatchEvent(new Event('change'));
     } });
+  const from = session?.from;
+  if (from) rows.push({ label: 'Favorite', value: isFavorite(from) ? 'Yes' : 'No',
+    change: () => setFavorite(from, !isFavorite(from)) });
   if (session) rows.push({ label: 'Reset', run: done(() => $('reset').click()) });
   // A phone often has no library: Close game leads to Open there.
   if (!touchView || tvView || lib.folders.some(f => f.games.length))
@@ -3381,7 +3601,9 @@ function menuGames() {
   }).filter(Boolean);
   const note = all.length ? 'Games you play from the library are listed here.'
     : 'No games here yet. Leave the TV view and add a folder of games in the Library.';
+  const stars = all.filter(isFavorite).map(g => tile(g));
   return [{ id: 'recent', name: 'Recent', note, games: lately },
+    ...(stars.length ? [{ id: 'stars', name: 'Favorites', games: stars }] : []),
     ...KINDS.map(k => ({ id: k.id, name: k.name,
       games: all.filter(g => g.kind === k.id).map(g => tile(g)) })).filter(k => k.games.length)];
 }
@@ -3400,8 +3622,8 @@ async function playFromMenu(g) {
 // The console Game Boy games run on. The Super Game Boy, while it is turned
 // off, counts as Automatic.
 const SGB_MODEL = 4;
-function gbModel() {
-  return settings.gbModel === SGB_MODEL && !enabled('sgb') ? 0 : settings.gbModel;
+function gbModel(chosen = settings.gbModel) {
+  return chosen === SGB_MODEL && !enabled('sgb') ? 0 : chosen;
 }
 
 // Asks a question in the page, with the game paused meanwhile. text: a list
@@ -3491,7 +3713,9 @@ async function applyFeatures() {
 function storedText(data) {
   const cheatLists = data.cheats.filter(([, list]) => list.length).length;
   return [[data.saves.length, 'game save'], [data.states.length, 'save state'],
-    [cheatLists, 'game\'s cheats', 'games\' cheats'], [biosCount(data), 'BIOS file']]
+    [cheatLists, 'game\'s cheats', 'games\' cheats'], [biosCount(data), 'BIOS file'],
+    [data.games.filter(([, r]) => timeText(r.seconds)).length, 'game\'s time played',
+      'games\' time played']]
     .filter(([n]) => n).map(([n, one, many]) => counted(n, one, many));
 }
 
@@ -3551,7 +3775,7 @@ async function turnOff(id) {
     await flushSave(false);              // so the running game's save is counted
     // Without storage nothing is kept, and turning things off still works.
     const all = await everything.read(true)
-      .catch(() => ({ saves: [], states: [], cheats: [], bios: [] }));
+      .catch(nothing);
     const data = dataOf(id, all), stored = storedText(data);
     const playing = session?.features.some(f => gone.includes(f));
     const answer = await ask({ title: `Turn off ${name}?`, text: [
@@ -3569,7 +3793,7 @@ async function turnOff(id) {
     if (!await letGo(gone)) { status(`${name} is still on.`, 'error'); return; }
     if (answer === 'delete') await deleteData(id);
     settings.off = [...settings.off.filter(i => i !== id), id];
-    if (answer === 'delete') { forgetSettings(id, settings, DEFAULTS); showSystemSettings(); }
+    if (answer === 'delete') { forgetSettings(id, settings, DEFAULTS); showSettings(); }
     persist();
     await applyFeatures();
     const sgb = gone.includes('sgb') && session?.system.id === 'gb' &&
@@ -3660,14 +3884,98 @@ async function deleteData(id) {
   recent.keep(r => !featuresOfName(kindOf(r), r.name).includes(id));
 }
 
-// Shows the settings of single systems again, after some went back to the
+// Shows on the page what the settings are now, after they were changed some
+// other way than there: a game's own came or went, or some went back to the
 // defaults.
-function showSystemSettings() {
-  for (const [id, key] of [['nes-region', 'nesRegion'], ['vb-view', 'vbView'],
-    ['vb-color', 'vbColor'], ['gw-view', 'gwView']]) $(id).value = String(settings[key]);
-  for (const [id, key] of [['nes-edges', 'nesEdges'], ['disk-auto', 'diskAuto'],
+function showSettings() {
+  for (const [id, key] of [['filter', 'filter'], ['handheld-filter', 'handheldFilter'],
+    ['tv-cable', 'tvCable'], ['audio-filter', 'audioFilter'], ['overclock', 'overclock'],
+    ['run-ahead', 'runAhead'], ['nes-region', 'nesRegion'], ['vb-view', 'vbView'],
+    ['vb-color', 'vbColor'], ['gw-view', 'gwView']]) {
+    const menu = $(id);
+    menu.value = String(settings[key]);
+    if (menu.selectedIndex < 0) menu.selectedIndex = 0;
+  }
+  for (const [id, key] of [['integer-scale', 'integerScale'], ['trim-edges', 'trimEdges'],
+    ['ghosting', 'ghosting'], ['nes-edges', 'nesEdges'], ['disk-auto', 'diskAuto'],
     ['scope-turbo', 'scopeTurbo']]) $(id).checked = settings[key];
-  $('vb-color').disabled = VB_VIEWS[settings.vbView].includes('glasses');
+  $('gb-model').value = String(gbModel());
+  $('vb-color').disabled = !!VB_VIEWS[settings.vbView]?.includes('glasses');
+  audio.setFilter(settings.audioFilter);
+}
+
+// ------------------------------------------------- settings of single games
+// The checkboxes, one for each group of settings the running game can have of
+// its own, and the line that says which it has.
+function renderOwn() {
+  const system = session?.core.info.system_id, own = session?.record?.own ?? {};
+  $('own-none').hidden = !!session?.record;
+  $('own-none').textContent = session ? 'The browser\'s storage can\'t be read, so nothing can ' +
+    'be kept for this game.' : 'Load a game to choose.';
+  $('own-list').replaceChildren(...(session?.record ? OWN_GROUPS : [])
+    .filter(g => keysOf(g, system).length).map(g => {
+      const label = document.createElement('label'), box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = !!own[g.id];
+      box.dataset.own = g.id;
+      box.onchange = () => {
+        box.checked = !!own[g.id];           // changes once the question is answered
+        (own[g.id] ? shareGroup(g.id) : ownTheGroup(g.id)).catch(fail);
+      };
+      label.append(box, ` ${g.name}`);
+      const li = document.createElement('li');
+      li.append(label);
+      return li;
+    }));
+  const on = OWN_GROUPS.filter(g => own[g.id]).map(g => g.name.toLowerCase());
+  $('own-note').textContent = on.length ? `Only for this game: ${listed(on)}. Changes to these ` +
+    'don\'t reach other games.' : '';
+}
+
+// Makes a group the running game's own, starting from what it is now.
+async function ownTheGroup(id) {
+  const s = session, system = s.core.info.system_id, now = takeGroup(id, settings, system);
+  if (held) takeOff(settings, held);
+  s.record.own = { ...s.record.own, [id]: now };
+  held = takeOwn(settings, s.record, system);
+  persist();
+  renderOwn();
+  status(`${ownGroup(id).name}: what you change now is kept for this game only.`, 'ok');
+}
+
+// Lets the game use the shared settings of a group again. Asks first where
+// that changes any.
+async function shareGroup(id) {
+  const s = session, system = s.core.info.system_id, { name } = ownGroup(id);
+  const mine = JSON.stringify(takeGroup(id, settings, system));
+  if (mine !== JSON.stringify(takeGroup(id, shared(), system)) && !await ask({
+    title: `${name}: use the shared settings again?`,
+    text: ['What you set for this game alone is forgotten.'],
+    buttons: [{ label: 'Use the shared ones', value: true }] })) return;
+  if (s !== session) return;
+  const model = gbModel(), region = settings.nesRegion;
+  takeOff(settings, held);
+  const { [id]: _, ...rest } = s.record.own;
+  s.record.own = rest;
+  held = takeOwn(settings, s.record, system);
+  persist();
+  await storeRecord();
+  showSettings();
+  chooseScreen();
+  applyScreen();
+  applyCrop();
+  applyChannelVolumes();
+  renderChannels();
+  s.core.setOverclock(settings.overclock);
+  s.link?.core.setOverclock(settings.overclock);
+  s.core.setView(settings.vbView, parseInt(settings.vbColor, 16));
+  applyAccessory();
+  renderControls();
+  renderOwn();
+  await redrawGw();
+  status(`${name}: this game uses the shared settings again.` +
+    (model !== gbModel() || region !== settings.nesRegion ? ' Press Power cycle to restart it on ' +
+      'that console; save in the game first.' : ''), 'ok');
 }
 
 // The same for one that is already off.
@@ -3678,12 +3986,181 @@ async function deleteKept(id) {
     if (!await confirmDelete(id, dataOf(id, await everything.read(true)))) return;
     await deleteData(id);
     forgetSettings(id, settings, DEFAULTS);
-    showSystemSettings();
+    showSettings();
     persist();
     await applyFeatures();
     status(`The data of ${nameOf(id)} was deleted.`, 'ok');
   } finally { loading = false; }
 }
+
+// ------------------------------------------------------- saved games
+// What is stored for each game, under System, with a button to delete each
+// part of it. storedGames.chosen: the keys of the games that are ticked.
+const storedGames = { chosen: new Set(), drawn: 0, open: new Set() };
+
+// Everything stored, game by game: [{ key, name, system, parts }]. parts:
+// [{ label, what, data, busy }], where `data` is what to delete, as
+// everything.remove takes it, or `record` the fields that go back to nothing.
+// busy: it can't go while the game runs, as it would be written again.
+function gamesStored(all) {
+  const found = new Map(), date = ms => new Date(ms).toLocaleString();
+  const running = new Set(session ? [session.gameKey,
+    ...session.carts.filter(Boolean).map(c => c.key)] : []);
+  const game = (key, name) => {
+    if (!found.has(key)) found.set(key, { key, name: '', system: key.split(':')[0], parts: [] });
+    const g = found.get(key);
+    g.name ||= name ?? '';
+    return g;
+  };
+  const add = (g, part) => { if (part.what) g.parts.push(part); };
+  for (const [key, r] of all.saves) add(game(key, r.name), { label: 'Game save',
+    what: r.updated ? date(r.updated) : 'stored', busy: running.has(key),
+    data: { saves: [[key]], states: [[`${key}:slot${LAST}`]] } });
+  for (const [key, r] of [...all.states].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const [, of, slot] = /^(.*):slot(\d+)$/.exec(key);
+    add(game(of, r.name), { label: slotName(+slot), what: date(r.created), thumb: r.thumb,
+      data: { states: [[key]] } });
+  }
+  for (const [key, list] of all.cheats) if (list.length)
+    add(game(key), { label: 'Cheats', what: counted(list.length, 'cheat'), busy: running.has(key),
+      data: { cheats: [[key]] } });
+  for (const [key, r] of all.games) {
+    const own = OWN_GROUPS.filter(o => r.own?.[o.id]).map(o => o.name.toLowerCase());
+    add(game(key, r.name), { label: 'Its own settings', what: listed(own), record: 'own',
+      busy: running.has(key) });
+    add(game(key, r.name), { label: 'Time played', what: timeText(r.seconds), record: 'seconds' });
+  }
+  return [...found.values()].filter(g => g.parts.length).map(g => ({ ...g,
+    name: g.name || `A game without a name (${g.key.split(':')[1].slice(0, 8)})` }))
+    .filter(g => featuresOfName(/\.fds$/i.test(g.name) ? 'fds' : g.system, g.name).every(enabled))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base',
+      numeric: true }));
+}
+
+// Draws the list. Only while it is open, as it reads the whole storage.
+async function renderStored() {
+  if (!$('stored').open) return;
+  const turn = ++storedGames.drawn, { chosen, open } = storedGames;
+  let list;
+  try { list = gamesStored(await everything.read(true)); }
+  catch (err) { $('stored-note').textContent = err.message; return; }
+  if (turn !== storedGames.drawn) return;
+  for (const key of chosen) if (!list.some(g => g.key === key)) chosen.delete(key);
+  const el = (tag, props, ...inside) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...inside);
+    return e;
+  };
+  const words = $('stored-search').value.trim().toLowerCase().split(/\s+/);
+  const shown = list.filter(g => words.every(w => g.name.toLowerCase().includes(w)));
+  const showChosen = () => {
+    $('stored-delete').disabled = !chosen.size;
+    $('stored-delete').textContent = chosen.size
+      ? `Delete ${counted(chosen.size, 'game')}'s data…` : 'Delete the ticked…';
+  };
+  $('stored-list').replaceChildren(...shown.map(g => {
+    const { title, tags } = splitName(g.name);
+    const tick = el('input', { type: 'checkbox', checked: chosen.has(g.key) });
+    tick.setAttribute('aria-label', `Choose ${title}`);
+    tick.onchange = () => {
+      if (tick.checked) chosen.add(g.key); else chosen.delete(g.key);
+      showChosen();
+    };
+    const parts = g.parts.map(p => {
+      const button = el('button', { textContent: 'Delete…', disabled: !!p.busy,
+        title: p.busy ? 'Close the game first' : '' });
+      button.setAttribute('aria-label', `Delete ${p.label} of ${title}`);
+      button.onclick = () => deleteStored([{ ...g, parts: [p] }]).catch(fail);
+      return el('li', {}, ...(p.thumb ? [el('img', { src: p.thumb, alt: '' })] : []),
+        el('span', {}, p.label, el('span', { className: 'hint', textContent: p.what })), button);
+    });
+    const box = el('details', { open: open.has(g.key) }, el('summary', {}, title, ' ',
+      el('span', { className: 'hint', textContent: [KIND_SHORT[g.system], tags]
+        .filter(Boolean).join(' ') })), el('ul', {}, ...parts));
+    box.ontoggle = () => { if (box.open) open.add(g.key); else open.delete(g.key); };
+    return el('li', {}, tick, box);
+  }));
+  $('stored-note').textContent = !list.length ? 'Nothing is stored for any game yet.'
+    : shown.length ? '' : 'No games match.';
+  $('stored-time').disabled = !list.some(g => g.parts.some(p => p.record === 'seconds'));
+  $('stored-stars').disabled = !settings.favorites.length;
+  showChosen();
+}
+
+// Asks, then deletes these parts of these games.
+async function deleteStored(list) {
+  const busy = list.filter(g => g.parts.some(p => p.busy)).map(g => g.name);
+  if (busy.length) {
+    status(`Nothing was deleted: ${listed(busy)} is running. Close it first.`, 'error');
+    return;
+  }
+  const one = list.length === 1 ? list[0] : null, parts = list.flatMap(g => g.parts);
+  const saved = parts.filter(p => p.data?.saves).length;
+  const yes = await ask({ title: one ? `Delete from ${splitName(one.name).title}?`
+    : `Delete the data of ${list.length} games?`, text: [
+    one ? `${listed(one.parts.map(p => p.label))} will be deleted from this browser.`
+      : `Their ${listed([...new Set(parts.map(p => p.label.replace(/^Slot \d+$/, 'save states')
+        .toLowerCase()))])} will be deleted from this browser.`,
+    one && saved && one.parts.length === 1 && 'Last played goes with it, as it holds that save ' +
+      'too. States in the slots stay.',
+    'This can\'t be undone. Export everything, under Backup, makes a copy first. Your game files ' +
+      'are not touched.',
+  ], buttons: [{ label: 'Delete', value: true, danger: true }] });
+  if (!yes) return;
+  const gone = nothing();
+  for (const { data = {} } of parts)
+    for (const [store, keys] of Object.entries(data)) gone[store].push(...keys);
+  await everything.remove(gone);
+  for (const g of list) for (const p of g.parts) if (p.record) await forgetRecord(g.key, p.record);
+  storedGames.chosen.clear();
+  status(`Deleted: ${one ? `${listed(one.parts.map(p => p.label))} of ${one.name}`
+    : `the data of ${list.length} games`}.`, 'ok');
+  refreshSlots();
+  await renderStored();
+}
+
+// A game's time played starts again at nothing ('seconds'), or it goes by the
+// shared settings again ('own').
+async function forgetRecord(key, what) {
+  const empty = { seconds: 0, own: {} }[what];
+  if (key === session?.gameKey && session.record) {
+    session.record[what] = empty;
+    await storeRecord();
+    return;
+  }
+  const record = await games.get(key);
+  if (record) await games.put(key, { ...record, [what]: empty });
+}
+
+$('stored').addEventListener('toggle', renderStored);
+$('stored-search').oninput = renderStored;
+$('stored-delete').onclick = async () => {
+  try {
+    const all = gamesStored(await everything.read(true));
+    await deleteStored(all.filter(g => storedGames.chosen.has(g.key)));
+  } catch (err) { fail(err); }
+};
+$('stored-time').onclick = async () => {
+  if (!await ask({ title: 'Clear the time played of every game?',
+    text: ['Saves, save states and everything else stay. This can\'t be undone.'],
+    buttons: [{ label: 'Clear', value: true, danger: true }] })) return;
+  try {
+    for (const [key] of (await everything.read(true)).games) await forgetRecord(key, 'seconds');
+    lib.played.clear();
+    status('Time played starts again at nothing.', 'ok');
+  } catch (err) { fail(err); }
+  renderStored();
+};
+$('stored-stars').onclick = async () => {
+  if (!await ask({ title: `Clear all ${counted(settings.favorites.length, 'favorite')}?`,
+    text: ['The games stay in the library. This can\'t be undone.'],
+    buttons: [{ label: 'Clear', value: true, danger: true }] })) return;
+  settings.favorites = [];
+  persist();
+  if (!$('library').hidden) renderLibrary();
+  renderStored();
+  status('There are no favorites now.', 'ok');
+};
 
 // ---- start ----
 

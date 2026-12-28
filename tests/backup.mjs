@@ -39,6 +39,8 @@ const data = {
   cheats: [[key('gb', 1), [{ name: 'Lives "99"', code: '010238CD\n00CD38-02', type: 'auto',
     on: true },
     { name: 'x', code: 'C100:05', type: 'auto', on: false }]]],
+  games: [[key('gb', 1), { name: 'Pokémon: A/B?.gb', lib: 'gb:Pokémon: A/B?.gb', seconds: 61.5,
+    own: { speed: { overclock: 150 } } }]],
   bios: [
     ['gba', { bytes: bytes(16384, i => i * 3), name: 'gba_bios.bin', added: 7 }],
     ['snes', { files: [{ name: 'a.rom', label: 'DSP-1', added: 8, bytes: noise },
@@ -61,7 +63,7 @@ const zip = new Uint8Array(await (await writeBackup(data, settings)).arrayBuffer
 const back = await readBackup(zip);
 assert.ok(Math.abs(back.created - Date.now()) < 60000);
 assert.deepEqual(back.settings, settings);
-for (const store of ['saves', 'states', 'cheats', 'bios'])
+for (const store of ['saves', 'states', 'cheats', 'bios', 'games'])
   assert.deepEqual(back[store], data[store], store);
 const empty = await readBackup(new Uint8Array(await (await writeBackup({ saves: [], states: [],
   cheats: [], bios: [] }, {})).arrayBuffer()));

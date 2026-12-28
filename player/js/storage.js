@@ -2,7 +2,7 @@
 // localStorage. Browsers can clear this data, so export matters.
 
 const DB_NAME = 'multi-emu';
-const DB_VERSION = 4; // 2 added the 'bios' store, 3 'library', 4 'cheats'
+const DB_VERSION = 5; // 2 added the 'bios' store, 3 'library', 4 'cheats', 5 'games'
 let dbPromise = null;
 
 // A request can go unanswered for as long as another tab holds the storage,
@@ -25,6 +25,7 @@ function open() {
         if (!db.objectStoreNames.contains('bios')) db.createObjectStore('bios');
         if (!db.objectStoreNames.contains('library')) db.createObjectStore('library');
         if (!db.objectStoreNames.contains('cheats')) db.createObjectStore('cheats');
+        if (!db.objectStoreNames.contains('games')) db.createObjectStore('games');
       };
       req.onsuccess = () => {
         const db = req.result;
@@ -103,7 +104,9 @@ async function unpack(rec) {
   return { ...rest, bytes };
 }
 
-// Save states: key -> { bytes, thumb (data URL), created: ms, name }
+// Save states: key -> { bytes, thumb (data URL), created: ms, name }. Slot 0 is
+// where the game was last left, which also has `save`: a checksum of the game
+// save at that moment.
 export const states = {
   get: async key => unpack(await run('states', 'readonly', s => s.get(key))),
   put: async (key, record) => {
@@ -147,9 +150,20 @@ export const cheats = {
   put: (key, list) => run('cheats', 'readwrite', s => s.put(list, key)),
 };
 
+// What is kept about a game: key -> { name, lib, seconds, own }
+// `lib` is its kind and name in the library, if it was opened from there;
+// `seconds` how long it was played, and `own` its own settings (own.js).
+export const games = {
+  get: key => run('games', 'readonly', s => s.get(key)),
+  put: (key, record) => run('games', 'readwrite', s => s.put(record, key)),
+  all: () => run('games', 'readonly', s => s.getAll()),
+};
+
 // Everything a backup holds (backup.js): each store as a list of [key,
 // record]. Library folders stay out: access to them can't be exported.
-const BACKUP_STORES = ['saves', 'states', 'cheats', 'bios'];
+export const BACKUP_STORES = ['saves', 'states', 'cheats', 'bios', 'games'];
+// Such data with nothing in it.
+export const nothing = () => Object.fromEntries(BACKUP_STORES.map(name => [name, []]));
 export const everything = {
   // With `packed`, large states stay as they are stored: quicker, for a count.
   read: async (packed = false) => {

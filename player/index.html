@@ -100,6 +100,8 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <button id="save-warning-export">Export save</button>
     </div>
     <p id="game-title" class="game-title"></p>
+    <p id="played" class="hint"></p>
+    <p id="own-note" class="hint"></p>
     <!-- Each part below names its tab in data-tab; app.js shows one tab's parts. -->
     <div id="panel-tabs" role="group" aria-label="Settings">
       <button data-show="game">Game</button>
@@ -119,6 +121,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         <button id="state-save" disabled>Save state</button>
         <button id="state-load" disabled>Load state</button>
         <button id="state-undo" disabled>Undo load</button>
+        <button id="state-delete" disabled>Delete state…</button>
       </div>
       <div class="row buttons">
         <button id="state-export" disabled>Export state</button>
@@ -126,6 +129,12 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
           type="file" hidden disabled></label>
       </div>
       <p id="state-hint" class="hint"></p>
+      <div class="row">
+        <label><input id="resume" type="checkbox"> Open games where you left off</label>
+      </div>
+      <p class="hint">Closing a game always keeps where you were, as Last played in the list of
+        slots. With this on, the game opens there; without it, games start as on the console and
+        you can load Last played yourself. Two linked games can't be kept this way.</p>
     </details>
 
     <details data-tab="game">
@@ -197,6 +206,14 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
           <tbody></tbody>
         </table>
       </div>
+    </details>
+
+    <details data-tab="game" id="own">
+      <summary>Only for this game</summary>
+      <p class="hint">Tick what this game should have of its own. Whatever you then change there while
+        it runs is kept for it, and other games go on with the shared settings.</p>
+      <p id="own-none" class="hint"></p>
+      <ul id="own-list" class="switches"></ul>
     </details>
 
     <!-- Shown for cartridges with unusual hardware, and for the Nintendo 64's Paks. -->
@@ -528,6 +545,21 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         </div>
         <p id="accessory-note" class="hint" hidden></p>
       </div>
+      <div id="autofire-box" data-for="autofire">
+        <p class="subhead">Autofire</p>
+        <div id="autofire-list" class="row" role="group" aria-label="Buttons with autofire"></div>
+        <div class="row">
+          <label for="autofire-speed">Speed</label>
+          <select id="autofire-speed">
+            <option value="4">Slow (about 8 a second)</option>
+            <option value="3">Normal (10 a second)</option>
+            <option value="2">Fast (15 a second)</option>
+            <option value="1">Fastest (30 a second)</option>
+          </select>
+        </div>
+        <p class="hint">Holding a ticked button presses it again and again, for this system. Some
+          games miss presses that come too fast: use a slower speed there.</p>
+      </div>
       <div class="row buttons">
         <button id="capture-stop" hidden>Stop</button>
       </div>
@@ -546,6 +578,25 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         keyboard and the first controller are player 1; the second controller is player 2, and so on.</p>
     </details>
 
+    <details data-tab="system" id="stored">
+      <summary>Saved games</summary>
+      <p class="hint">What this browser keeps for each game. Open a game to delete one part of it, or
+        tick several to delete all of theirs. You are asked first.</p>
+      <div class="row">
+        <input id="stored-search" type="search" placeholder="Search"
+          aria-label="Search the saved games">
+      </div>
+      <p id="stored-note" class="hint"></p>
+      <ul id="stored-list" aria-label="Saved games"></ul>
+      <div class="row buttons">
+        <button id="stored-delete" class="danger" disabled>Delete the ticked…</button>
+      </div>
+      <div class="row buttons">
+        <button id="stored-time" disabled>Clear all time played…</button>
+        <button id="stored-stars" disabled>Clear all favorites…</button>
+      </div>
+    </details>
+
     <details data-tab="system" id="backup">
       <summary>Backup</summary>
       <div class="row buttons">
@@ -553,8 +604,8 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         <label class="button">Import backup…<input id="backup-import" type="file"
           accept=".zip,application/zip" hidden></label>
       </div>
-      <p class="hint">Export puts the game saves, save states and cheats of every game, your
-        settings, controls and shortcuts, and your BIOS files in one ZIP file. The saves, states and
+      <p class="hint">Export puts the game saves, save states, cheats and time played of every
+        game, your settings, favorites, controls and shortcuts, and your BIOS files in one ZIP file. The saves, states and
         cheats in it can also be imported one by one. What belongs to systems and features that are
         turned off is in it too. Games and library folders aren't in it.
         Because it holds your BIOS files, keep it to yourself.</p>
