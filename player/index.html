@@ -42,6 +42,10 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <button id="power" disabled title="Turn the console off and on">Power cycle</button>
       <button id="close-game" disabled title="Store the game's save and close it">Close
         game</button>
+      <button id="more-shot" data-for="capture" disabled title="Save the picture as a file"
+        >Screenshot</button>
+      <button id="more-clip" data-for="capture" disabled title="Save a video of the game as a
+        file">Record a clip</button>
       <button id="tv-view" title="Large text and nothing but the game, for a controller from
         the couch">TV view</button>
       <button id="test-system" title="Load the built-in test system">Test system</button>
@@ -64,6 +68,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
     <div id="sound-badge" role="status" hidden>Click the page or press a key to turn on the
       sound</div>
     <div id="speed-badge" role="status" hidden></div>
+    <div id="clip-badge" hidden></div>
     <div id="toast" aria-hidden="true" hidden></div>
     <div id="library" hidden>
       <div class="lib-bar">
@@ -206,6 +211,21 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
           <tbody></tbody>
         </table>
       </div>
+    </details>
+
+    <details data-tab="game" id="capture-panel" data-for="capture">
+      <summary>Screenshots and clips</summary>
+      <div class="row buttons">
+        <button id="shot" disabled>Screenshot</button>
+        <button id="clip" disabled>Record a clip</button>
+      </div>
+      <div id="clip-disk-box" class="row">
+        <label><input id="clip-disk" type="checkbox"> Choose where each clip goes, and record
+          straight to that file</label>
+      </div>
+      <p class="hint">Both are saved as files with the picture as you see it; a clip has the sound at
+        full volume, even when muted. Clips pause with the game and end when you close it. A clip
+        that doesn't go straight to a file is held in memory until you stop, then downloaded.</p>
     </details>
 
     <details data-tab="game" id="own">

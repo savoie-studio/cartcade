@@ -44,6 +44,8 @@ export const FEATURES = [
   { id: 'multitap', name: 'Four Score and multitap', about: 'For three to five players.',
     any: ['nes', 'fds', 'snes'] },
   { id: 'autofire', name: 'Autofire', about: 'A button held counts as pressed again and again.' },
+  { id: 'capture', name: 'Screenshots and clips',
+    about: 'Saves the picture, or a video of the game, as a file.' },
   { id: 'cheats', name: 'Cheats', about: 'Cheat codes and the value search.' },
   { id: 'tv', name: 'TV view', about: 'Large text, for a controller from the couch.' },
 ];

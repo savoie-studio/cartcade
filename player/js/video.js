@@ -406,6 +406,16 @@ export class Video {
 
   redraw() { if (this.last) this.show(this.last); }
 
+  // Where the picture is, to copy it from: { canvas, x, y, w, h }, or null with
+  // none. The canvas holds it only until the browser shows the page, so this
+  // is for just after a draw.
+  place() {
+    if (!this.last) return null;
+    const { x, y, w, h } = this.#layout();
+    return { canvas: this.canvas, x: Math.max(0, x), y: Math.max(0, y),
+      w: Math.min(w, this.canvas.width), h: Math.min(h, this.canvas.height) };
+  }
+
   // A point on the page -> the picture's own pixels, or null off the picture.
   toPicture(clientX, clientY, beyond = false) {
     if (!this.src) return null;

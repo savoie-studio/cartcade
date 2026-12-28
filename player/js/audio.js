@@ -105,6 +105,16 @@ export class Audio {
     return this.ready.then(() => this.ctx.resume());
   }
 
+  // The sound for a recording: as it is heard, but whatever the volume is. Give
+  // it back with unshare.
+  share() {
+    if (!this.ctx) return null;
+    const out = this.ctx.createMediaStreamDestination();
+    this.lowpass.connect(out);
+    return out;
+  }
+  unshare(out) { if (out) this.lowpass.disconnect(out); }
+
   get running() { return this.ctx?.state === 'running'; }
 
   suspend() { this.ctx?.suspend(); }

@@ -185,7 +185,7 @@ main { flex: 1; display: flex; min-height: 0; }
 
 .subhead { font-weight: 600; margin: 14px 0 4px; }
 button.active { outline: 2px solid var(--ok); }
-#paused-badge, #speed-badge, #sound-badge {
+#paused-badge, #speed-badge, #sound-badge, #clip-badge {
   position: absolute;
   top: 12px;
   left: 12px;
@@ -195,6 +195,8 @@ button.active { outline: 2px solid var(--ok); }
   font-weight: 600;
 }
 #speed-badge { left: auto; right: 12px; }
+#clip-badge { top: auto; bottom: 12px; }
+#clip-badge::before { content: '●'; margin-right: 6px; color: #e5484d; }
 #toast {
   position: absolute;
   bottom: 14px;
@@ -1025,6 +1027,8 @@ const FEATURES = [
   { id: 'multitap', name: 'Four Score and multitap', about: 'For three to five players.',
     any: ['nes', 'fds', 'snes'] },
   { id: 'autofire', name: 'Autofire', about: 'A button held counts as pressed again and again.' },
+  { id: 'capture', name: 'Screenshots and clips',
+    about: 'Saves the picture, or a video of the game, as a file.' },
   { id: 'cheats', name: 'Cheats', about: 'Cheat codes and the value search.' },
   { id: 'tv', name: 'TV view', about: 'Large text, for a controller from the couch.' },
 ];
@@ -4308,6 +4312,16 @@ class Video {
 
   redraw() { if (this.last) this.show(this.last); }
 
+  // Where the picture is, to copy it from: { canvas, x, y, w, h }, or null with
+  // none. The canvas holds it only until the browser shows the page, so this
+  // is for just after a draw.
+  place() {
+    if (!this.last) return null;
+    const { x, y, w, h } = this.#layout();
+    return { canvas: this.canvas, x: Math.max(0, x), y: Math.max(0, y),
+      w: Math.min(w, this.canvas.width), h: Math.min(h, this.canvas.height) };
+  }
+
   // A point on the page -> the picture's own pixels, or null off the picture.
   toPicture(clientX, clientY, beyond = false) {
     if (!this.src) return null;
@@ -4621,6 +4635,16 @@ class Audio {
     }
     return this.ready.then(() => this.ctx.resume());
   }
+
+  // The sound for a recording: as it is heard, but whatever the volume is. Give
+  // it back with unshare.
+  share() {
+    if (!this.ctx) return null;
+    const out = this.ctx.createMediaStreamDestination();
+    this.lowpass.connect(out);
+    return out;
+  }
+  unshare(out) { if (out) this.lowpass.disconnect(out); }
 
   get running() { return this.ctx?.state === 'running'; }
 
@@ -6445,6 +6469,139 @@ async function readBackup(zip) {
 return { writeZip, writeBackup, readBackup };
 })();
 
+// ---- js/capture.js
+const __mod_capture = (() => {
+// capture.js — pictures and clips of the game, as files. Nothing is kept in
+// the browser: a clip goes straight to a file on the disk where the browser
+// can do that, and otherwise is downloaded once it ends.
+
+// What a clip can be recorded as, best first. MP4 plays in most programs.
+const CLIP_TYPES = [
+  { mime: 'video/mp4;codecs=avc1.64002A,mp4a.40.2', type: 'video/mp4', ext: 'mp4' },
+  { mime: 'video/mp4', type: 'video/mp4', ext: 'mp4' },
+  { mime: 'video/webm;codecs=vp9,opus', type: 'video/webm', ext: 'webm' },
+  { mime: 'video/webm', type: 'video/webm', ext: 'webm' },
+];
+const clipType = () => (typeof MediaRecorder === 'function'
+  && HTMLCanvasElement.prototype.captureStream
+  && CLIP_TYPES.find(t => MediaRecorder.isTypeSupported(t.mime))) || null;
+// Whether a clip can go to the disk as it is made.
+const canStream = typeof showSaveFilePicker === 'function';
+
+// The size of a clip for a picture of w x h: even, as video needs, and no
+// larger than MP4 players are sure to take.
+const MOST_W = 1920, MOST_H = 1080, LEAST_H = 480;
+function clipSize(w, h) {
+  const scale = Math.min(MOST_W / w, MOST_H / h, Math.max(1, LEAST_H / h));
+  const even = v => Math.max(2, Math.round(v * scale / 2) * 2);
+  return { w: even(w), h: even(h) };
+}
+
+// "Kirby 2026-12-28 10.15.30.png": no characters a disk refuses.
+function captureName(title, ext, now = new Date()) {
+  const two = n => String(n).padStart(2, '0');
+  const day = [now.getFullYear(), two(now.getMonth() + 1), two(now.getDate())].join('-');
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join('.');
+  return `${title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() || 'Game'} ${day} ${time}.${ext}`;
+}
+
+// The picture as it is shown, as a PNG. picture: { canvas, x, y, w, h }, from
+// Video.place(), just drawn.
+function screenshot(picture) {
+  const { canvas, x, y, w, h } = picture, copy = document.createElement('canvas');
+  copy.width = w;
+  copy.height = h;
+  copy.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, w, h);
+  return new Promise((done, fail) => copy.toBlob(blob =>
+    (blob ? done(blob) : fail(new Error('The picture could not be made.'))), 'image/png'));
+}
+
+// A clip being recorded. The caller gives it every picture shown (add), says
+// when the game is paused (pause), and ends it with stop.
+class Clip {
+  // picture: as for screenshot; it sets the clip's size. sound: a MediaStream,
+  // or null. file: where to write it (a FileSystemWritableFileStream), or null
+  // to keep it in memory. onError: told if the recording fails by itself.
+  constructor(picture, sound, file, onError) {
+    this.type = clipType();
+    this.file = file;
+    this.parts = [];                       // without a file
+    this.bytes = 0;
+    this.writes = Promise.resolve();       // each piece after the one before
+    this.error = null;
+    this.ms = 0;                           // recorded so far, up to `since`
+    this.since = performance.now();
+    const { w, h } = clipSize(picture.w, picture.h);
+    this.canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    this.ctx = this.canvas.getContext('2d', { alpha: false });
+    this.add(picture);
+    const stream = this.canvas.captureStream();
+    for (const track of sound?.getAudioTracks() ?? []) stream.addTrack(track);
+    this.recorder = new MediaRecorder(stream, { mimeType: this.type.mime,
+      videoBitsPerSecond: Math.max(4e6, Math.min(16e6, w * h * 9)), audioBitsPerSecond: 192000 });
+    this.recorder.ondataavailable = ev => this.#keep(ev.data);
+    this.ended = new Promise(done => { this.recorder.onstop = done; });
+    this.recorder.onerror = ev => {
+      this.error ??= ev.error ?? new Error('The browser stopped recording.');
+      onError(this.error);
+    };
+    this.onError = onError;
+    this.recorder.start(1000);             // a piece every second
+  }
+
+  get seconds() {
+    return (this.ms + (this.recorder.state === 'recording' ? performance.now() - this.since : 0))
+      / 1000;
+  }
+
+  // Adds the picture shown, with black around it if its shape has changed.
+  add({ canvas, x, y, w, h }) {
+    const { width: cw, height: ch } = this.canvas, scale = Math.min(cw / w, ch / h);
+    const dw = Math.round(w * scale), dh = Math.round(h * scale);
+    this.ctx.fillRect(0, 0, cw, ch);
+    this.ctx.drawImage(canvas, x, y, w, h, (cw - dw) >> 1, (ch - dh) >> 1, dw, dh);
+  }
+
+  pause(on) {
+    const { recorder } = this;
+    if (on && recorder.state === 'recording') {
+      this.ms = this.seconds * 1000;
+      recorder.pause();
+    } else if (!on && recorder.state === 'paused') {
+      this.since = performance.now();
+      recorder.resume();
+    }
+  }
+
+  // Ends it. Returns the clip as a Blob, or null if it is in its file. Throws if
+  // it couldn't all be kept.
+  async stop() {
+    if (this.recorder.state !== 'inactive') this.recorder.stop();
+    await this.ended;
+    for (const track of this.recorder.stream.getTracks()) track.stop();
+    await this.writes;
+    if (this.file) {
+      // What was written before an error still makes a clip.
+      try { await this.file.close(); } catch (err) { this.error ??= err; }
+      if (this.error) throw this.error;
+      return null;
+    }
+    if (this.error && !this.bytes) throw this.error;
+    return new Blob(this.parts, { type: this.type.type });
+  }
+
+  #keep(piece) {
+    if (!piece.size) return;
+    this.bytes += piece.size;
+    if (!this.file) { this.parts.push(piece); return; }
+    this.writes = this.writes.then(() => (this.error ? null : this.file.write(piece)))
+      .catch(err => { this.error = err; this.onError(err); });
+  }
+}
+
+return { clipType, canStream, clipSize, captureName, screenshot, Clip };
+})();
+
 // ---- js/app.js
 const __mod_app = (() => {
 // app.js — the shared player: loads a game into its system's core, runs
@@ -6463,6 +6620,7 @@ const { saves, states, biosFiles, library, cheats, loadSettings, saveSettings, d
 const { OWN_GROUPS, ownGroup, keysOf, takeGroup, putOn, takeOff, sharedOf,
   ownOf } = __mod_own;
 const { writeBackup, readBackup } = __mod_backup;
+const { Clip, clipType, canStream, captureName, screenshot } = __mod_capture;
 const { Input, BUTTONS, RAPID_BUTTONS, buttonLabel, STICK_BITS, KEYBOARD, padKey, describeBinding,
   describePadButton } = __mod_input;
 const { TouchPad } = __mod_touch;
@@ -6505,7 +6663,7 @@ const DEFAULTS = {
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
   fastMute: false, vbView: 0, vbColor: 'ff0000', gwView: 0, off: [], resume: false,
-  favorites: [], autofire: {},
+  favorites: [], autofire: {}, clipToDisk: true,
 };
 // Fast forward's speeds, in times normal.
 const FAST_MIN = 2, FAST_MAX = 10;
@@ -6818,6 +6976,7 @@ async function closeGame() {
     for (const cart of session.carts) if (cart?.saveFailed) exportCartSave(cart);
   }
   paused = true;                       // so it stays as its save has it
+  await stopClip();
   noteRecent(true);
   await Promise.all([keepPlace(), storeRecord()]);
   clearTimeout(recordTimer);
@@ -6958,6 +7117,7 @@ function loop(t) {
       try { core.peekAhead(settings.runAhead, () => { session.cheats?.engine.run(); }, show); }
       catch (err) { session.noAhead = true; fail(err); }
     } else show();
+    clip?.add(video.place());
   }
   if (ran && session.extras.rumble) {
     if (settings.rumble) {
@@ -7036,6 +7196,7 @@ function setPaused(p) {
   paused = p;
   if (p) audio.suspend(); else { audio.clear(); audio.resume(); }
   if (p) pointer.release();
+  clip?.pause(p);
   resetMeter();
   updateUi();
 }
@@ -7093,7 +7254,7 @@ setInterval(() => { flushSave(false); }, SAVE_INTERVAL_MS);
 // Leaving the page can't wait for a write to finish, so only warn when the
 // last write failed.
 window.addEventListener('pagehide', () => { flushSave(false); });
-window.addEventListener('beforeunload', ev => { if (unsaved()) ev.preventDefault(); });
+window.addEventListener('beforeunload', ev => { if (unsaved() || clip) ev.preventDefault(); });
 
 // A save file whose size differs from the game's save memory. A shorter
 // one is accepted and the rest filled with zeros: other emulators often
@@ -7221,6 +7382,104 @@ async function goBack(kept) {
   } catch (err) { return `It couldn't go back to where you left off: ${err.message} `; }
 }
 setInterval(() => { if (session && !paused) { keepPlace(); storeRecord(); } }, KEEP_INTERVAL_MS);
+
+// -------------------------------------------------- screenshots and clips
+let clip = null;                 // the Clip being recorded (capture.js)
+let clipSound = null;            // its sound, from audio.share
+let clipTimer = 0, clipBusy = false;
+
+// The picture as a file.
+async function takeScreenshot() {
+  if (!session || !enabled('capture')) return;
+  try {
+    video.redraw();
+    const name = captureName(splitName(session.name).title, 'png');
+    download(await screenshot(video.place()), name);
+    status(`Screenshot saved as ${name}.`, 'ok');
+  } catch (err) { fail(err); }
+}
+
+// Starts a clip, or ends the one being recorded.
+async function toggleClip() {
+  if (clipBusy) return;
+  if (clip) { await stopClip(); return; }
+  if (!session || !enabled('capture')) return;
+  if (!clipType()) { fail(new Error('This browser can\'t record clips.')); return; }
+  const s = session, name = captureName(splitName(s.name).title, clipType().ext);
+  clipBusy = true;
+  let file = null;
+  try {
+    if (canStream && settings.clipToDisk) {
+      const was = paused;
+      setPaused(true);                     // while the question is open
+      try { file = await clipFile(name); }
+      finally { if (s === session && !was) setPaused(false); }
+      if (file === false) { status('No clip was started.'); return; }
+    }
+    if (s !== session) { await file?.abort(); return; }
+    video.redraw();
+    clipSound = audio.share();
+    clip = new Clip(video.place(), clipSound?.stream, file, () => stopClip());
+    clip.pause(paused);
+    clip.name = name;
+    clipTimer = setInterval(showClip, 500);
+    status(file ? 'Recording to the file you chose.' : 'Recording. The clip is saved as a file ' +
+      'when you stop.', 'ok');
+  } catch (err) {
+    audio.unshare(clipSound);
+    clipSound = null;
+    file?.abort().catch(() => {});
+    fail(err);
+  } finally { clipBusy = false; showClip(); }
+}
+
+// Asks where the clip goes. false: the user chose nowhere. null: the browser
+// didn't let the page ask, as after a controller's button, so the clip is
+// downloaded at the end instead.
+async function clipFile(name) {
+  const { type, ext } = clipType();
+  try {
+    const handle = await showSaveFilePicker({ id: 'clips', suggestedName: name,
+      types: [{ description: 'Video', accept: { [type]: [`.${ext}`] } }] });
+    return await handle.createWritable();
+  } catch (err) {
+    if (err.name === 'AbortError') return false;
+    if (err.name === 'SecurityError' || err.name === 'NotAllowedError') return null;
+    throw err;
+  }
+}
+
+// Ends the clip, if there is one, once all of it is in its file.
+async function stopClip() {
+  const c = clip;
+  if (!c) return;
+  clip = null;
+  clearInterval(clipTimer);
+  const time = clock(c.seconds);
+  try {
+    const blob = await c.stop();
+    if (blob) download(blob, c.name);
+    status(`Clip saved${blob ? ` as ${c.name}` : ''}: ${time}.`, 'ok');
+  } catch (err) {
+    fail(new Error(`The clip stopped early: ${err.message}. What was recorded before may still ` +
+      'be in its file.'));
+  }
+  audio.unshare(clipSound);
+  clipSound = null;
+  showClip();
+}
+const clock = seconds => `${Math.floor(seconds / 60)}:` +
+  String(Math.floor(seconds % 60)).padStart(2, '0');
+
+// The badge over the picture, and the buttons.
+function showClip() {
+  $('clip-badge').hidden = !clip;
+  if (clip) $('clip-badge').textContent = `Recording ${clock(clip.seconds)}`;
+  const label = clip ? 'Stop the clip' : 'Record a clip';
+  $('clip').textContent = $('more-clip').textContent = label;
+  $('clip').disabled = $('more-clip').disabled = !session || !clipType();
+  $('shot').disabled = $('more-shot').disabled = !session;
+}
 
 // ------------------------------------------------------------ save states
 function slotKey(slot = settings.slot) { return `${session.gameKey}:slot${slot}`; }
@@ -8284,6 +8543,7 @@ function updateUi() {
       : 'Game screen: no game loaded');
   renderSaveInfo();
   renderOwn();
+  showClip();
 }
 
 // Fills every setting's control with its stored value, and stores and applies
@@ -8464,6 +8724,12 @@ function initSettingsUi() {
   const resume = $('resume');
   resume.checked = settings.resume;
   resume.onchange = () => { settings.resume = resume.checked; persist(); };
+
+  $('clip-disk-box').hidden = !canStream;
+  $('clip-disk').checked = settings.clipToDisk;
+  $('clip-disk').onchange = () => { settings.clipToDisk = $('clip-disk').checked; persist(); };
+  $('shot').onclick = $('more-shot').onclick = takeScreenshot;
+  $('clip').onclick = $('more-clip').onclick = toggleClip;
 
   const da = $('disk-auto');
   da.checked = settings.diskAuto;
@@ -8687,7 +8953,8 @@ $('backup-import').onchange = async ev => {
 $('factory-reset').onclick = async () => {
   if (!confirm('Delete everything this player keeps in this browser?\n\n' +
                'Game saves, save states, cheats, time played, favorites, BIOS files, controller ' +
-               'mappings, shortcuts and video and audio settings are all deleted, and the player starts over as new. ' +
+               'mappings, shortcuts and video and audio settings are all deleted, and the ' +
+               'player starts over as new. ' +
                'This can\'t be undone.')) return;
   session = null;            // closes the game without storing its save
   try { await eraseAll(); }
@@ -8775,6 +9042,9 @@ const ACTIONS = [
   { id: 'fast', label: 'Fast forward', key: 'F4', run: () => setFast(!fast) },
   { id: 'link', label: 'Control the other linked game', key: 'F9', feature: 'link',
     run: () => swapLinked() },
+  { id: 'shot', label: 'Screenshot', key: 'F6', feature: 'capture', run: () => takeScreenshot() },
+  { id: 'clip', label: 'Record or stop a clip', key: 'F7', feature: 'capture',
+    run: () => toggleClip() },
   { id: 'menu', label: 'Big menu', key: 'F2', pad: [10, 11], run: () => toggleMenu() },
 ];
 function shortcutFor(a) {
@@ -10014,6 +10284,11 @@ function menuRows() {
   const from = session?.from;
   if (from) rows.push({ label: 'Favorite', value: isFavorite(from) ? 'Yes' : 'No',
     change: () => setFavorite(from, !isFavorite(from)) });
+  if (session && enabled('capture')) {
+    rows.push({ label: 'Screenshot', run: done(takeScreenshot) });
+    if (clipType()) rows.push({ label: clip ? 'Stop the clip' : 'Record a clip',
+      run: done(toggleClip) });
+  }
   if (session) rows.push({ label: 'Reset', run: done(() => $('reset').click()) });
   // A phone often has no library: Close game leads to Open there.
   if (!touchView || tvView || lib.folders.some(f => f.games.length))
@@ -10663,6 +10938,10 @@ return {  };
       <button id="power" disabled title="Turn the console off and on">Power cycle</button>
       <button id="close-game" disabled title="Store the game's save and close it">Close
         game</button>
+      <button id="more-shot" data-for="capture" disabled title="Save the picture as a file"
+        >Screenshot</button>
+      <button id="more-clip" data-for="capture" disabled title="Save a video of the game as a
+        file">Record a clip</button>
       <button id="tv-view" title="Large text and nothing but the game, for a controller from
         the couch">TV view</button>
       <button id="test-system" title="Load the built-in test system">Test system</button>
@@ -10685,6 +10964,7 @@ return {  };
     <div id="sound-badge" role="status" hidden>Click the page or press a key to turn on the
       sound</div>
     <div id="speed-badge" role="status" hidden></div>
+    <div id="clip-badge" hidden></div>
     <div id="toast" aria-hidden="true" hidden></div>
     <div id="library" hidden>
       <div class="lib-bar">
@@ -10827,6 +11107,21 @@ return {  };
           <tbody></tbody>
         </table>
       </div>
+    </details>
+
+    <details data-tab="game" id="capture-panel" data-for="capture">
+      <summary>Screenshots and clips</summary>
+      <div class="row buttons">
+        <button id="shot" disabled>Screenshot</button>
+        <button id="clip" disabled>Record a clip</button>
+      </div>
+      <div id="clip-disk-box" class="row">
+        <label><input id="clip-disk" type="checkbox"> Choose where each clip goes, and record
+          straight to that file</label>
+      </div>
+      <p class="hint">Both are saved as files with the picture as you see it; a clip has the sound at
+        full volume, even when muted. Clips pause with the game and end when you close it. A clip
+        that doesn't go straight to a file is held in memory until you stop, then downloaded.</p>
     </details>
 
     <details data-tab="game" id="own">

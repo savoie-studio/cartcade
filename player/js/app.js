@@ -14,6 +14,7 @@ import { saves, states, biosFiles, library, cheats, loadSettings, saveSettings, 
 import { OWN_GROUPS, ownGroup, keysOf, takeGroup, putOn, takeOff, sharedOf,
   ownOf } from './own.js';
 import { writeBackup, readBackup } from './backup.js';
+import { Clip, clipType, canStream, captureName, screenshot } from './capture.js';
 import { Input, BUTTONS, RAPID_BUTTONS, buttonLabel, STICK_BITS, KEYBOARD, padKey, describeBinding,
   describePadButton } from './input.js';
 import { TouchPad } from './touch.js';
@@ -57,7 +58,7 @@ const DEFAULTS = {
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
   fastMute: false, vbView: 0, vbColor: 'ff0000', gwView: 0, off: [], resume: false,
-  favorites: [], autofire: {},
+  favorites: [], autofire: {}, clipToDisk: true,
 };
 // Fast forward's speeds, in times normal.
 const FAST_MIN = 2, FAST_MAX = 10;
@@ -370,6 +371,7 @@ async function closeGame() {
     for (const cart of session.carts) if (cart?.saveFailed) exportCartSave(cart);
   }
   paused = true;                       // so it stays as its save has it
+  await stopClip();
   noteRecent(true);
   await Promise.all([keepPlace(), storeRecord()]);
   clearTimeout(recordTimer);
@@ -510,6 +512,7 @@ function loop(t) {
       try { core.peekAhead(settings.runAhead, () => { session.cheats?.engine.run(); }, show); }
       catch (err) { session.noAhead = true; fail(err); }
     } else show();
+    clip?.add(video.place());
   }
   if (ran && session.extras.rumble) {
     if (settings.rumble) {
@@ -588,6 +591,7 @@ function setPaused(p) {
   paused = p;
   if (p) audio.suspend(); else { audio.clear(); audio.resume(); }
   if (p) pointer.release();
+  clip?.pause(p);
   resetMeter();
   updateUi();
 }
@@ -645,7 +649,7 @@ setInterval(() => { flushSave(false); }, SAVE_INTERVAL_MS);
 // Leaving the page can't wait for a write to finish, so only warn when the
 // last write failed.
 window.addEventListener('pagehide', () => { flushSave(false); });
-window.addEventListener('beforeunload', ev => { if (unsaved()) ev.preventDefault(); });
+window.addEventListener('beforeunload', ev => { if (unsaved() || clip) ev.preventDefault(); });
 
 // A save file whose size differs from the game's save memory. A shorter
 // one is accepted and the rest filled with zeros: other emulators often
@@ -773,6 +777,104 @@ async function goBack(kept) {
   } catch (err) { return `It couldn't go back to where you left off: ${err.message} `; }
 }
 setInterval(() => { if (session && !paused) { keepPlace(); storeRecord(); } }, KEEP_INTERVAL_MS);
+
+// -------------------------------------------------- screenshots and clips
+let clip = null;                 // the Clip being recorded (capture.js)
+let clipSound = null;            // its sound, from audio.share
+let clipTimer = 0, clipBusy = false;
+
+// The picture as a file.
+async function takeScreenshot() {
+  if (!session || !enabled('capture')) return;
+  try {
+    video.redraw();
+    const name = captureName(splitName(session.name).title, 'png');
+    download(await screenshot(video.place()), name);
+    status(`Screenshot saved as ${name}.`, 'ok');
+  } catch (err) { fail(err); }
+}
+
+// Starts a clip, or ends the one being recorded.
+async function toggleClip() {
+  if (clipBusy) return;
+  if (clip) { await stopClip(); return; }
+  if (!session || !enabled('capture')) return;
+  if (!clipType()) { fail(new Error('This browser can\'t record clips.')); return; }
+  const s = session, name = captureName(splitName(s.name).title, clipType().ext);
+  clipBusy = true;
+  let file = null;
+  try {
+    if (canStream && settings.clipToDisk) {
+      const was = paused;
+      setPaused(true);                     // while the question is open
+      try { file = await clipFile(name); }
+      finally { if (s === session && !was) setPaused(false); }
+      if (file === false) { status('No clip was started.'); return; }
+    }
+    if (s !== session) { await file?.abort(); return; }
+    video.redraw();
+    clipSound = audio.share();
+    clip = new Clip(video.place(), clipSound?.stream, file, () => stopClip());
+    clip.pause(paused);
+    clip.name = name;
+    clipTimer = setInterval(showClip, 500);
+    status(file ? 'Recording to the file you chose.' : 'Recording. The clip is saved as a file ' +
+      'when you stop.', 'ok');
+  } catch (err) {
+    audio.unshare(clipSound);
+    clipSound = null;
+    file?.abort().catch(() => {});
+    fail(err);
+  } finally { clipBusy = false; showClip(); }
+}
+
+// Asks where the clip goes. false: the user chose nowhere. null: the browser
+// didn't let the page ask, as after a controller's button, so the clip is
+// downloaded at the end instead.
+async function clipFile(name) {
+  const { type, ext } = clipType();
+  try {
+    const handle = await showSaveFilePicker({ id: 'clips', suggestedName: name,
+      types: [{ description: 'Video', accept: { [type]: [`.${ext}`] } }] });
+    return await handle.createWritable();
+  } catch (err) {
+    if (err.name === 'AbortError') return false;
+    if (err.name === 'SecurityError' || err.name === 'NotAllowedError') return null;
+    throw err;
+  }
+}
+
+// Ends the clip, if there is one, once all of it is in its file.
+async function stopClip() {
+  const c = clip;
+  if (!c) return;
+  clip = null;
+  clearInterval(clipTimer);
+  const time = clock(c.seconds);
+  try {
+    const blob = await c.stop();
+    if (blob) download(blob, c.name);
+    status(`Clip saved${blob ? ` as ${c.name}` : ''}: ${time}.`, 'ok');
+  } catch (err) {
+    fail(new Error(`The clip stopped early: ${err.message}. What was recorded before may still ` +
+      'be in its file.'));
+  }
+  audio.unshare(clipSound);
+  clipSound = null;
+  showClip();
+}
+const clock = seconds => `${Math.floor(seconds / 60)}:` +
+  String(Math.floor(seconds % 60)).padStart(2, '0');
+
+// The badge over the picture, and the buttons.
+function showClip() {
+  $('clip-badge').hidden = !clip;
+  if (clip) $('clip-badge').textContent = `Recording ${clock(clip.seconds)}`;
+  const label = clip ? 'Stop the clip' : 'Record a clip';
+  $('clip').textContent = $('more-clip').textContent = label;
+  $('clip').disabled = $('more-clip').disabled = !session || !clipType();
+  $('shot').disabled = $('more-shot').disabled = !session;
+}
 
 // ------------------------------------------------------------ save states
 function slotKey(slot = settings.slot) { return `${session.gameKey}:slot${slot}`; }
@@ -1836,6 +1938,7 @@ function updateUi() {
       : 'Game screen: no game loaded');
   renderSaveInfo();
   renderOwn();
+  showClip();
 }
 
 // Fills every setting's control with its stored value, and stores and applies
@@ -2016,6 +2119,12 @@ function initSettingsUi() {
   const resume = $('resume');
   resume.checked = settings.resume;
   resume.onchange = () => { settings.resume = resume.checked; persist(); };
+
+  $('clip-disk-box').hidden = !canStream;
+  $('clip-disk').checked = settings.clipToDisk;
+  $('clip-disk').onchange = () => { settings.clipToDisk = $('clip-disk').checked; persist(); };
+  $('shot').onclick = $('more-shot').onclick = takeScreenshot;
+  $('clip').onclick = $('more-clip').onclick = toggleClip;
 
   const da = $('disk-auto');
   da.checked = settings.diskAuto;
@@ -2239,7 +2348,8 @@ $('backup-import').onchange = async ev => {
 $('factory-reset').onclick = async () => {
   if (!confirm('Delete everything this player keeps in this browser?\n\n' +
                'Game saves, save states, cheats, time played, favorites, BIOS files, controller ' +
-               'mappings, shortcuts and video and audio settings are all deleted, and the player starts over as new. ' +
+               'mappings, shortcuts and video and audio settings are all deleted, and the ' +
+               'player starts over as new. ' +
                'This can\'t be undone.')) return;
   session = null;            // closes the game without storing its save
   try { await eraseAll(); }
@@ -2327,6 +2437,9 @@ const ACTIONS = [
   { id: 'fast', label: 'Fast forward', key: 'F4', run: () => setFast(!fast) },
   { id: 'link', label: 'Control the other linked game', key: 'F9', feature: 'link',
     run: () => swapLinked() },
+  { id: 'shot', label: 'Screenshot', key: 'F6', feature: 'capture', run: () => takeScreenshot() },
+  { id: 'clip', label: 'Record or stop a clip', key: 'F7', feature: 'capture',
+    run: () => toggleClip() },
   { id: 'menu', label: 'Big menu', key: 'F2', pad: [10, 11], run: () => toggleMenu() },
 ];
 function shortcutFor(a) {
@@ -3566,6 +3679,11 @@ function menuRows() {
   const from = session?.from;
   if (from) rows.push({ label: 'Favorite', value: isFavorite(from) ? 'Yes' : 'No',
     change: () => setFavorite(from, !isFavorite(from)) });
+  if (session && enabled('capture')) {
+    rows.push({ label: 'Screenshot', run: done(takeScreenshot) });
+    if (clipType()) rows.push({ label: clip ? 'Stop the clip' : 'Record a clip',
+      run: done(toggleClip) });
+  }
   if (session) rows.push({ label: 'Reset', run: done(() => $('reset').click()) });
   // A phone often has no library: Close game leads to Open there.
   if (!touchView || tvView || lib.folders.some(f => f.games.length))

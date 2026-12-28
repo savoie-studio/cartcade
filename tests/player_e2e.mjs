@@ -1148,7 +1148,7 @@ async function backupChecks(send) {
       ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6, off: ['printer'],
       fastMute: true, resume: true, favorites: ['gb:made up.gb'],
       autofire: { gb: { buttons: ['A'], frames: 2 } },
-      vbView: 2, vbColor: 'ffffff', gwView: 1,
+      clipToDisk: false, vbView: 2, vbColor: 'ffffff', gwView: 1,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
       n64Paks: { 'n64:made-up': 'rumble' },
@@ -1697,6 +1697,100 @@ async function keptChecks(send) {
   return results;
 }
 
+// Screenshots and clips: what is in the files, wherever they go. The question of
+// where to save is answered here with a file of the browser's own.
+async function captureChecks(send) {
+  const results = [];
+  const tools = `
+    const want = (what, ok) => { if (!ok) throw new Error(what); };
+    const said = () => $('status').textContent;
+    if (!window.files) {
+      window.files = [];
+      const make = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = blob => { window.files.push(blob); return make(blob); };
+      HTMLAnchorElement.prototype.click = function () { window.saved = this.download; };
+    }
+    // A clip's length, size and loudest sound, as a player finds them.
+    const play = async blob => {
+      const v = document.createElement('video');
+      v.src = URL.createObjectURL(blob); window.files.pop();
+      await new Promise((r, f) => { v.onloadeddata = r;
+        v.onerror = () => f(new Error('unplayable: ' + v.error.message)); });
+      v.currentTime = 0.5; await new Promise(r => { v.onseeked = r; });
+      const c = document.createElement('canvas'); c.width = c.height = 32;
+      const g = c.getContext('2d'); g.drawImage(v, 0, 0, 32, 32);
+      const lit = g.getImageData(0, 0, 32, 32).data.some((p, i) => i % 4 < 3 && p > 60);
+      const ctx = new OfflineAudioContext(2, 48000, 48000);
+      const sound = await ctx.decodeAudioData(await blob.arrayBuffer());
+      const loud = Math.max(...sound.getChannelData(0).map(Math.abs));
+      return { w: v.videoWidth, h: v.videoHeight, seconds: sound.duration, lit, loud };
+    };`;
+  const check = async (label, body) => {
+    try { results.push([label, await inPage(send, tools + body) === true]); }
+    catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  await check('a screenshot is a PNG of the picture alone', `
+    $('mute').checked || $('mute').click();
+    $('test-system').click(); await sleep(800);
+    key(window, 'F6'); key(window, 'F6', 'keyup'); await sleep(500);
+    want('named ' + window.saved, /^Test system .*\\.png$/.test(window.saved));
+    const image = await createImageBitmap(window.files.pop());
+    const c = document.createElement('canvas'); c.width = image.width; c.height = image.height;
+    const g = c.getContext('2d'); g.drawImage(image, 0, 0);
+    const pixels = g.getImageData(0, 0, c.width, c.height).data;
+    want('a picture', pixels.some((p, i) => i % 4 < 3 && p > 60));
+    want('not the whole stage', image.width < $('screen').width ||
+      image.height < $('screen').height);
+    return true;`);
+  await check('a clip is downloaded when it ends, plays, and pauses with the game', `
+    set('clip-disk', false);
+    key(window, 'KeyX');                       // the Test system's tone
+    $('clip').click(); await sleep(1600);
+    want('badge', !$('clip-badge').hidden && $('clip').textContent === 'Stop the clip');
+    $('pause').click(); await sleep(1500); $('pause').click(); await sleep(1000);
+    $('clip').click(); await sleep(1000); key(window, 'KeyX', 'keyup');
+    want('said ' + said(), said().startsWith('Clip saved as Test system'));
+    const p = await play(window.files.pop());
+    want('clip ' + JSON.stringify(p), p.w >= 320 && p.lit && p.seconds > 1.8 && p.seconds < 3.6);
+    want('heard though muted ' + p.loud, p.loud > 0.01);
+    want('badge gone', $('clip-badge').hidden);
+    return true;`);
+  await check('a clip goes straight to the file chosen, and closing the game ends it', `
+    const dir = await navigator.storage.getDirectory();
+    const handle = await dir.getFileHandle('clip', { create: true });
+    let asked;
+    window.showSaveFilePicker = async o => { asked = o.suggestedName; return handle; };
+    set('clip-disk', true);
+    $('clip').click(); await sleep(2300);
+    want('asked ' + asked, asked?.startsWith('Test system'));
+    want('running on', $('paused-badge').hidden && !$('clip-badge').hidden);
+    window.files.length = 0;
+    $('close-game').click(); await sleep(1200);
+    want('nothing downloaded', !window.files.length && $('clip-badge').hidden);
+    const p = await play(await handle.getFile());
+    want('clip ' + JSON.stringify(p), p.lit && p.seconds > 1.2 && p.seconds < 3.5);
+    return true;`);
+  await check('choosing no file starts no clip, and a controller gets a download', `
+    $('test-system').click(); await sleep(700);
+    window.showSaveFilePicker = async () => { throw new DOMException('no', 'AbortError'); };
+    $('clip').click(); await sleep(300);
+    want('none', $('clip-badge').hidden && said() === 'No clip was started.' &&
+      $('paused-badge').hidden);
+    window.showSaveFilePicker = async () => { throw new DOMException('no', 'SecurityError'); };
+    $('clip').click(); await sleep(1300); $('clip').click(); await sleep(800);
+    want('downloaded ' + said(), window.files.length === 1 && window.files.pop().size > 1000);
+    return true;`);
+  await check('a full disk ends the clip and says so', `
+    window.showSaveFilePicker = async () => ({ createWritable: async () => ({
+      write: async () => { throw new Error('disk full'); }, close: async () => {},
+      abort: async () => {} }) });
+    $('clip').click(); await sleep(2500);
+    want('said ' + said(), said().includes('stopped early: disk full') && $('clip-badge').hidden);
+    $('close-game').click(); await sleep(300);
+    return true;`);
+  return results;
+}
+
 // The touch view on a made-up phone, with real touches from the browser and the
 // built-in test system.
 async function touchChecks(send) {
@@ -2160,7 +2254,8 @@ async function pageChecks(send) {
 // for the short diskChecks: with more browsers at once the waits in the checks
 // are too short.
 const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockChecks, extrasChecks,
-  menuChecks, touchChecks, diskChecks, keptChecks];
+  menuChecks, touchChecks, diskChecks, keptChecks,
+  captureChecks];
 async function checkBuild(target) {
   const dir = target === 'dist' ? join(root, 'dist') : join(root, 'player');
   const page = target === 'dist' ? 'MULTI_EMU.html' : 'index.html';

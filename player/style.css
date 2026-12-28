@@ -123,7 +123,7 @@ main { flex: 1; display: flex; min-height: 0; }
 
 .subhead { font-weight: 600; margin: 14px 0 4px; }
 button.active { outline: 2px solid var(--ok); }
-#paused-badge, #speed-badge, #sound-badge {
+#paused-badge, #speed-badge, #sound-badge, #clip-badge {
   position: absolute;
   top: 12px;
   left: 12px;
@@ -133,6 +133,8 @@ button.active { outline: 2px solid var(--ok); }
   font-weight: 600;
 }
 #speed-badge { left: auto; right: 12px; }
+#clip-badge { top: auto; bottom: 12px; }
+#clip-badge::before { content: '●'; margin-right: 6px; color: #e5484d; }
 #toast {
   position: absolute;
   bottom: 14px;
