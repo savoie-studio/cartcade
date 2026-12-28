@@ -399,6 +399,55 @@ button.danger { border-color: #7a3434; color: var(--error); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The same list as covers */
+#lib-list.covers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  align-content: start;
+  gap: 14px 10px;
+  padding-top: 12px;
+}
+#lib-list.covers li { position: relative; flex-direction: column; min-width: 0; border: 0; }
+#lib-list.covers .game {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 6px;
+}
+.cover {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  aspect-ratio: 1;
+  margin-bottom: 4px;
+}
+.cover img { max-width: 100%; max-height: 100%; border-radius: 3px; }
+/* In place of a picture: the title, on a card in the system's color */
+.cover .card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-top: 4px solid currentColor;
+  border-radius: 3px;
+  font-weight: 600;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#lib-list.covers .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#lib-list.covers .tags { flex: none; }
+.cover-tools { display: flex; align-items: center; padding: 0 6px; }
+#lib-list .cover-tools button { width: auto; padding: 2px 8px; border: 0; color: var(--muted); }
+#lib-list .cover-tools .star { margin-left: auto; }
+#lib-list .cover-tools .star[aria-pressed="true"] { color: #f0c94c; }
+
 .kind {
   flex: none;
   font-size: 11px;
@@ -570,14 +619,29 @@ button.danger { border-color: #7a3434; color: var(--error); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.menu-games img {
+.menu-picture {
   width: 100%;
   aspect-ratio: 4 / 3;
   margin: 0 0 0.4em;
-  object-fit: contain;
   background: #000;
+}
+.menu-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   image-rendering: pixelated;
 }
+.covers .menu-picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--bg);
+  text-align: center;
+}
+.covers .menu-picture img { image-rendering: auto; }
 .menu-note { grid-column: 1 / -1; color: var(--muted); }
 
 /* ---- touch ---- */

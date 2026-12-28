@@ -47,6 +47,8 @@ export const FEATURES = [
   { id: 'capture', name: 'Screenshots and clips',
     about: 'Saves the picture, or a video of the game, as a file.' },
   { id: 'cheats', name: 'Cheats', about: 'Cheat codes and the value search.' },
+  { id: 'boxart', name: 'Box art', about: 'Pictures of the games in the library.',
+    settings: ['covers', 'hiddenArt'] },
   { id: 'tv', name: 'TV view', about: 'Large text, for a controller from the couch.' },
 ];
 // The first ones are systems, the rest features.

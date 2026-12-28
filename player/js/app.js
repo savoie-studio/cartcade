@@ -26,7 +26,8 @@ import { readTilt, Rumble, CameraFeed } from './extras.js';
 import { LinkCable } from './link.js';
 import { Printer, drawPaper } from './printer.js';
 import { CardStack, isCard, readCards } from './cards.js';
-import { KINDS, scan, listHandle, listPicked, listEntry, fileFromHandle,
+import { ART_FOLDER, artIndex, findPicture } from './art.js';
+import { KINDS, scan, pictures, listHandle, listPicked, listEntry, fileFromHandle,
   splitName } from './library.js';
 import { parseCodes, writeCht, readCht, exampleCodes, GBA_FORMATS,
     CheatEngine, MemorySearch, SEARCH_TESTS, addressText, holdCode } from './cheats.js';
@@ -58,7 +59,7 @@ const DEFAULTS = {
   tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
   fastMute: false, vbView: 0, vbColor: 'ff0000', gwView: 0, off: [], resume: false,
-  favorites: [], autofire: {}, clipToDisk: true,
+  favorites: [], autofire: {}, clipToDisk: true, covers: true, hiddenArt: [],
 };
 // Fast forward's speeds, in times normal.
 const FAST_MIN = 2, FAST_MAX = 10;
@@ -3246,7 +3247,7 @@ new ResizeObserver(() => video.redraw()).observe(screenEl);
 // pick: { kinds, choose, title } while choosing a Transfer Pak's or a linked game; pausedGame: the
 // library paused the game, so closing it lets the game go on.
 const lib = { folders: [], files: new Map(), kind: 'all', shown: 0, list: [], pausedGame: false,
-  pick: null, played: new Map() };
+  pick: null, played: new Map(), art: new Map(), covers: new Map() };
 const LIB_PAGE = 300;
 const KIND_SHORT = { nes: 'NES', fds: 'FDS', gb: 'GB', gbc: 'GBC', gba: 'GBA', snes: 'SNES',
   n64: 'N64', vb: 'VB', gw: 'G&W', pm: 'MINI' };
@@ -3260,6 +3261,79 @@ function setFavorite(g, on) {
     .concat(on ? favoriteId(g) : []);
   persist();
 }
+
+// ---- box art ----
+// lib.art: folder id -> its pictures (art.js). lib.covers: the address of each
+// picture read in this visit. settings.hiddenArt names the games, as
+// favoriteId does, whose picture the user doesn't want.
+
+const artHidden = g => settings.hiddenArt.includes(favoriteId(g));
+
+// The path of a game's picture, hidden or not; undefined if there is none.
+function pictureOf(g) {
+  const { id, art } = g.folder;
+  if (!art?.length || !enabled('boxart')) return undefined;
+  if (!lib.art.has(id)) lib.art.set(id, artIndex(art));
+  return findPicture(lib.art.get(id), g.path);
+}
+const hasArt = () => enabled('boxart') && lib.folders.some(f => f.art?.length);
+
+// The address of a game's picture, for an <img>, or '' if it can't be shown.
+async function coverOf(g) {
+  const path = pictureOf(g), f = g.folder, key = `${f.id}/${path}`;
+  if (!path || artHidden(g)) return '';
+  if (lib.covers.has(key)) return lib.covers.get(key);
+  try {
+    if (f.handle && await f.handle.queryPermission?.({ mode: 'read' }) === 'prompt') {
+      $('lib-art-ask').hidden = false;
+      return '';
+    }
+    const file = f.handle ? await fileFromHandle(f.handle, path) : lib.files.get(f.id).get(path);
+    if (!lib.covers.has(key)) lib.covers.set(key, URL.createObjectURL(file));
+    return lib.covers.get(key);
+  } catch { return ''; }                    // moved or deleted: the title is shown
+}
+
+// Forgets the pictures of a folder that was looked through again or removed.
+function forgetCovers(id) {
+  lib.art.delete(id);
+  for (const [key, url] of lib.covers) if (key.startsWith(`${id}/`)) {
+    URL.revokeObjectURL(url);
+    lib.covers.delete(key);
+  }
+}
+
+$('lib-art-allow').onclick = async () => {
+  for (const { handle } of lib.folders) try {
+    if (handle && await handle.queryPermission?.({ mode: 'read' }) === 'prompt')
+      await handle.requestPermission({ mode: 'read' });
+  } catch { /* its games show their titles */ }
+  renderGames();
+};
+$('lib-view').onclick = () => {
+  settings.covers = !settings.covers;
+  persist();
+  renderLibrary();
+};
+
+// Asks what to do about a game's picture.
+async function changePicture(g) {
+  const { title } = splitName(g.name), hidden = artHidden(g);
+  const path = pictureOf(g);
+  const choice = await ask({ title: `Box art of ${title}`,
+    text: [hidden ? 'The picture is hidden, and the game shows its title.'
+      : 'Is it the wrong picture, or a bad one? You can hide it, and the game shows its title.',
+    `To use a picture of your own, put it in place of ${path.split('/').pop()} in the folder ` +
+      `${ART_FOLDER} beside the game, then press Rescan.`],
+    buttons: [hidden ? { label: 'Show the picture', value: 'show' }
+      : { label: 'Hide the picture', value: 'hide' }] });
+  if (!choice) return;
+  settings.hiddenArt = settings.hiddenArt.filter(id => id !== favoriteId(g))
+    .concat(choice === 'hide' ? favoriteId(g) : []);
+  persist();
+  redrawInPlace();
+}
+
 // Whether a library game is shown: what it belongs to is turned on.
 const shownGame = g => featuresOfName(g.kind, g.name).every(enabled);
 $('lib-add').hidden = !canPickFolder;
@@ -3332,9 +3406,11 @@ async function addFolder({ name, handle, items, files }) {
       $('lib-note').textContent = `Looking through ${name}: ${done} of ${total} files…`;
     }
   });
-  const record = { id, name, handle: handle || null, games, scanned: Date.now() };
+  const art = pictures(items);
+  const record = { id, name, handle: handle || null, games, art, scanned: Date.now() };
   await library.put(record);
   if (files) lib.files.set(id, files);
+  forgetCovers(id);
   lib.folders = lib.folders.filter(f => f.id !== id).concat(record)
     .sort((a, b) => a.name.localeCompare(b.name));
   status(`${name}: ${games.length} game${games.length === 1 ? '' : 's'} ` +
@@ -3417,6 +3493,7 @@ async function removeFolder(f) {
   try { await library.delete(f.id); } catch (err) { fail(err); return; }
   lib.folders = lib.folders.filter(x => x !== f);
   lib.files.delete(f.id);
+  forgetCovers(f.id);
   status(`${f.name} removed from the library. Its files are untouched.`, 'ok');
   renderLibrary();
 }
@@ -3472,6 +3549,9 @@ function renderLibrary() {
     }
   }
   lib.all = all;
+  $('lib-view').hidden = !hasArt();
+  $('lib-view').textContent = settings.covers ? 'List' : 'Covers';
+  $('lib-view').title = settings.covers ? 'Show the games as a list' : 'Show the games\' box art';
   renderGames();
 }
 
@@ -3485,7 +3565,10 @@ function renderGames() {
   if (lib.folders.length > 1)
     lib.list.sort((a, b) => a.name.localeCompare(b.name, undefined,
       { sensitivity: 'base', numeric: true }));
+  $('lib-art-ask').hidden = true;
+  arrivals.disconnect();
   $('lib-list').replaceChildren();
+  $('lib-list').classList.toggle('covers', settings.covers && hasArt());
   lib.shown = 0;
   moreGames();
   const note = $('lib-note');
@@ -3504,46 +3587,99 @@ function renderGames() {
   else note.textContent = lib.list.length ? '' : 'No games match.';
 }
 
+// Draws the library again and goes back to the same place in it.
+function redrawInPlace() {
+  const ul = $('lib-list'), at = ul.scrollTop, shown = lib.shown;
+  renderLibrary();
+  while (lib.shown < Math.min(shown, lib.list.length)) moreGames();
+  ul.scrollTop = at;
+}
+
+// Reads the pictures as they come near, and lets go of those far away.
+const arrivals = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) target.near(isIntersecting);
+}, { root: $('lib-list'), rootMargin: '600px 0px' });
+
+// The place of a game's picture: its title on a card until there is one.
+function coverBox(g, title) {
+  const box = document.createElement('span'), card = document.createElement('span');
+  box.className = 'cover';
+  card.className = `card kind-${g.kind}`;
+  card.textContent = title;
+  box.append(card);
+  if (!pictureOf(g) || artHidden(g)) return box;
+  let wanted = false;
+  box.near = async on => {
+    wanted = on;
+    if (!on) { box.replaceChildren(card); return; }
+    const url = await coverOf(g);
+    if (!url) return;
+    const img = document.createElement('img');
+    img.alt = '';
+    // Shown once it is whole; a damaged file leaves the title.
+    img.onload = () => { if (wanted) box.replaceChildren(img); };
+    img.src = url;
+  };
+  arrivals.observe(box);
+  return box;
+}
+
+// The star that makes a game a favorite.
+function starButton(g, title) {
+  const star = document.createElement('button'), on = isFavorite(g);
+  star.className = 'star';
+  star.setAttribute('aria-label', `Favorite: ${title}`);
+  star.textContent = on ? '★' : '☆';
+  star.title = on ? 'Take it out of the favorites' : 'Add it to the favorites';
+  star.setAttribute('aria-pressed', String(on));
+  star.onclick = () => {
+    setFavorite(g, !isFavorite(g));
+    redrawInPlace();                        // the count, and the list of favorites
+  };
+  return star;
+}
+
+// One game of the library, as a line or as a cover.
+function libraryItem(g, covers) {
+  const { title, tags } = splitName(g.name);
+  const li = document.createElement('li'), b = document.createElement('button');
+  b.className = 'game';
+  b.onpointerenter = () => {
+    b.title = [`${g.folder.name}/${g.path}`, playedText(lib.played.get(favoriteId(g)) ?? 0)]
+      .filter(Boolean).join('\n');
+  };
+  const part = (className, text) => Object.assign(document.createElement('span'),
+    { className, textContent: text });
+  const kind = part(`kind kind-${g.kind}`, KIND_SHORT[g.kind]);
+  b.append(part('t', title), part('tags', tags));
+  b.onclick = () => playFromLibrary(g);
+  li.append(b);
+  if (!covers) {
+    b.append(kind);
+    li.append(starButton(g, title));
+    return li;
+  }
+  b.prepend(coverBox(g, title));
+  const tools = document.createElement('div');
+  tools.className = 'cover-tools';
+  tools.append(kind);
+  if (pictureOf(g)) {
+    const change = document.createElement('button');
+    change.textContent = 'Picture…';
+    change.setAttribute('aria-label', `Box art of ${title}`);
+    change.onclick = () => changePicture(g);
+    tools.append(change);
+  }
+  tools.append(starButton(g, title));
+  li.append(tools);
+  return li;
+}
+
 // Adds the next LIB_PAGE games to the list, as the user scrolls down.
 function moreGames() {
-  const ul = $('lib-list');
+  const ul = $('lib-list'), covers = ul.classList.contains('covers');
   const end = Math.min(lib.list.length, lib.shown + LIB_PAGE);
-  for (let i = lib.shown; i < end; i++) {
-    const g = lib.list[i], { title, tags } = splitName(g.name);
-    const li = document.createElement('li'), b = document.createElement('button');
-    b.onpointerenter = () => {
-      b.title = [`${g.folder.name}/${g.path}`, playedText(lib.played.get(favoriteId(g)) ?? 0)]
-        .filter(Boolean).join('\n');
-    };
-    const t = document.createElement('span');
-    t.className = 't'; t.textContent = title;
-    const tg = document.createElement('span');
-    tg.className = 'tags'; tg.textContent = tags;
-    const k = document.createElement('span');
-    k.className = `kind kind-${g.kind}`; k.textContent = KIND_SHORT[g.kind];
-    b.append(t, tg, k);
-    b.onclick = () => playFromLibrary(g);
-    const star = document.createElement('button');
-    star.className = 'star';
-    star.setAttribute('aria-label', `Favorite: ${title}`);
-    const show = () => {
-      const on = isFavorite(g);
-      star.textContent = on ? '★' : '☆';
-      star.title = on ? 'Take it out of the favorites' : 'Add it to the favorites';
-      star.setAttribute('aria-pressed', String(on));
-    };
-    star.onclick = () => {
-      const at = ul.scrollTop, shown = lib.shown;
-      setFavorite(g, !isFavorite(g));
-      show();
-      renderLibrary();                      // the count, and the list of favorites
-      while (lib.shown < Math.min(shown, lib.list.length)) moreGames();
-      ul.scrollTop = at;
-    };
-    show();
-    li.append(b, star);
-    ul.append(li);
-  }
+  ul.append(...lib.list.slice(lib.shown, end).map(g => libraryItem(g, covers)));
   lib.shown = end;
 }
 $('lib-list').addEventListener('scroll', ev => {
@@ -3712,7 +3848,8 @@ function menuGames() {
   const all = lib.folders.flatMap(f => f.games.map(g => ({ ...g, folder: f }))).filter(shownGame)
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base',
       numeric: true }));
-  const tile = (g, thumb = '') => ({ ...splitName(g.name), thumb, play: () => playFromMenu(g) });
+  const tile = (g, thumb = '') => ({ ...splitName(g.name), thumb, play: () => playFromMenu(g),
+    art: pictureOf(g) && !artHidden(g) ? () => coverOf(g) : null });
   const lately = recent.all().map(r => {
     const g = all.find(x => x.path === r.path && x.folder.name === r.folder);
     return g && tile(g, r.thumb);

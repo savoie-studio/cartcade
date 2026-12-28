@@ -109,6 +109,7 @@ nes_contract() {
   echo "== Player: ZIP reader"
   node tests/rom_zip.mjs
   node tests/library_scan.mjs
+  python3 tests/box_art.py
   node tests/backup.mjs
   node tests/clock.mjs
   node tests/accessories.mjs

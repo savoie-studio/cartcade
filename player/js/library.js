@@ -10,6 +10,7 @@
 // a folder picked with a file input, which last until the page is closed.
 import { extensionOf } from './systems.js';
 import { MAX_ROM_BYTES, findGwGame } from './rom.js';
+import { inArtFolder, isPicture } from './art.js';
 
 // The kinds of game the library shows, in order. Game Boy Color is its own
 // kind here, though one core runs both.
@@ -40,6 +41,11 @@ function junk(name) {
 // Whether a file's name makes it worth a look inside.
 function candidate(name) {
   return !junk(name) && (extensionOf(name) in KIND_BY_EXT || extensionOf(name) === 'zip');
+}
+// Whether the library wants a file: a game, or a picture in a box art folder.
+function wantedFile(path) {
+  const name = path.split('/').pop();
+  return inArtFolder(path) ? isPicture(name) : candidate(name);
 }
 
 // The game kind of a file, from its header: null if it isn't a game the
@@ -117,7 +123,8 @@ async function identifyZip(file) {
 // Identifies many files, a few at a time. items: [{ path, file }] (file may
 // be a function returning a promise of a File). Returns the games:
 // [{ path, name, kind, size }]. onProgress(done, total) after each.
-export async function scan(items, onProgress = () => {}) {
+export async function scan(listed, onProgress = () => {}) {
+  const items = listed.filter(it => !inArtFolder(it.path));
   const games = [];
   let next = 0, done = 0;
   async function worker() {
@@ -139,35 +146,38 @@ export async function scan(items, onProgress = () => {}) {
   return games;
 }
 
-// The candidate files under a folder handle, with paths from inside it.
+// The paths of the box art among the files of a folder.
+export const pictures = items => items.map(it => it.path).filter(inArtFolder);
+
+// The files wanted under a folder handle, with paths from inside it.
 export async function listHandle(dir, prefix = '') {
   const out = [];
   for await (const [name, h] of dir.entries()) {
     if (h.kind === 'directory') {
       if (name === '__MACOSX' || name.startsWith('.')) continue;
       out.push(...await listHandle(h, prefix + name + '/'));
-    } else if (candidate(name)) {
+    } else if (wantedFile(prefix + name)) {
       out.push({ path: prefix + name, file: () => h.getFile() });
     }
   }
   return out;
 }
 
-// The candidate files of a folder picked with <input webkitdirectory>:
+// The files wanted of a folder picked with <input webkitdirectory>:
 // paths start below the folder itself.
 export function listPicked(files) {
   return files
     .map(f => ({ path: (f.webkitRelativePath || f.name).split('/').slice(1).join('/') || f.name,
       file: f }))
-    .filter(it => candidate(it.path.split('/').pop()) && !it.path.split('/')
-      .some(seg => seg === '__MACOSX'));
+    .filter(it => wantedFile(it.path) && !it.path.split('/').includes('__MACOSX'));
 }
 
-// The files under a folder dropped on the page that `wanted` takes by name:
-// the library's candidates, unless the caller asks for others (a
+// The files under a folder dropped on the page that `wanted` takes (by
+// name and path): the library's, unless the caller asks for others (a
 // FileSystemDirectoryEntry from DataTransferItem.webkitGetAsEntry). Works in
 // browsers whose file dialog can't pick folders (some WebKit browsers).
-export async function listEntry(dir, prefix = '', wanted = candidate) {
+export async function listEntry(dir, prefix = '',
+    wanted = (name, path) => wantedFile(path)) {
   const out = [];
   const reader = dir.createReader();
   for (;;) {
@@ -177,7 +187,7 @@ export async function listEntry(dir, prefix = '', wanted = candidate) {
       if (e.isDirectory) {
         if (e.name === '__MACOSX' || e.name.startsWith('.')) continue;
         out.push(...await listEntry(e, prefix + e.name + '/', wanted));
-      } else if (wanted(e.name)) {
+      } else if (wanted(e.name, prefix + e.name)) {
         const file = await new Promise((res, rej) => e.file(res, rej));
         out.push({ path: prefix + e.name, file });
       }

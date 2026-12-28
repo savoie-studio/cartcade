@@ -77,12 +77,15 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
           type="file" webkitdirectory multiple hidden></label>
         <span class="hint lib-drop">or drag a folder here</span>
         <input id="lib-search" type="search" placeholder="Search" aria-label="Search the library">
+        <button id="lib-view" hidden></button>
         <button id="lib-close" title="Back to the game">Close</button>
       </div>
       <p id="lib-pick" hidden></p>
       <div id="lib-folders"></div>
       <div id="lib-kinds" role="group" aria-label="Show games for"></div>
       <p id="lib-note" class="hint"></p>
+      <p id="lib-art-ask" class="hint" hidden>The browser has to ask before it reads the box art.
+        <button id="lib-art-allow">Show box art</button></p>
       <ul id="lib-list" aria-label="Games"></ul>
     </div>
   </section>

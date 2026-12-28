@@ -1148,6 +1148,7 @@ async function backupChecks(send) {
       ghosting: true, runAhead: 2, nesEdges: true, fastSpeed: 6, off: ['printer'],
       fastMute: true, resume: true, favorites: ['gb:made up.gb'],
       autofire: { gb: { buttons: ['A'], frames: 2 } },
+      covers: false, hiddenArt: ['gb:made up.gb'],
       clipToDisk: false, vbView: 2, vbColor: 'ffffff', gwView: 1,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
@@ -1693,6 +1694,41 @@ async function keptChecks(send) {
     $('stored-stars').click(); await sleep(100); await press('Clear');
     want('none', !tab() && names() === 'Alpha,Beta,Gamma' &&
       !JSON.parse(localStorage.getItem('multi-emu-settings')).favorites.length);
+    return true;`);
+  await check('box art is shown for the games that have it, and can be hidden', `
+    const bytes = Uint8Array.from(atob('${rom}'), c => c.charCodeAt(0));
+    bytes.set([0xCE, 0xED, 0x66], 0x104);
+    const c = document.createElement('canvas'); c.width = 60; c.height = 90;
+    c.getContext('2d').fillRect(0, 0, 60, 90);
+    const png = await new Promise(r => c.toBlob(r));
+    const files = [['Alpha.gb', bytes], ['Beta.gb', bytes], ['Gamma.gb', bytes],
+      ['boxart/Alpha.png', png], ['boxart/Beta.png', 'not a picture'],
+      ['boxart/Gamma 2.png', png]].map(([path, data]) => {
+      const f = new File([data], path.split('/').pop());
+      return Object.defineProperty(f, 'webkitRelativePath', { value: 'Games/' + path });
+    });
+    Object.defineProperty($('lib-add-input'), 'files', { value: files, configurable: true });
+    $('lib-add-input').dispatchEvent(new Event('change')); await sleep(800);
+    if ($('library').hidden) $('library-toggle').click();
+    await sleep(400);
+    const covers = () => [...$('lib-list').children].map(li => li.querySelector('.cover img')
+      ? li.querySelector('img').naturalWidth : li.querySelector('.cover .card').textContent);
+    want('shown ' + covers(), covers().join() === '60,Beta,Gamma');
+    const change = () => $('lib-list').children[0].querySelector('[aria-label^="Box art"]');
+    change().click(); await press('Hide'); want('hidden', covers()[0] === 'Alpha');
+    change().click(); await press('Show'); want('back', covers()[0] === 60);
+    $('tv-view').click(); await sleep(400);
+    const seen = [...document.querySelectorAll('#big-menu .menu-picture')].map(e =>
+      e.querySelector('img')?.naturalWidth ?? '');
+    want('in the TV view ' + seen, seen.join() === '60,0,');
+    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+    await sleep(100);
+    [...document.querySelectorAll('#big-menu .menu-item')].find(b =>
+      /TV view/.test(b.textContent))?.click(); await sleep(300);
+    if ($('library').hidden) $('library-toggle').click();
+    $('lib-view').click(); await sleep(100);
+    want('a list', !$('lib-list').querySelector('.cover') &&
+      $('lib-list').children.length === 3 && $('lib-view').textContent === 'Covers');
     return true;`);
   return results;
 }

@@ -6,7 +6,9 @@
 //
 // Usage: node tests/library_scan.mjs
 import { writeZip } from '../player/js/backup.js';
-import { scan, listPicked, listEntry, splitName } from '../player/js/library.js';
+import assert from 'node:assert/strict';
+import { artIndex, findPicture } from '../player/js/art.js';
+import { scan, pictures, listPicked, listEntry, splitName } from '../player/js/library.js';
 
 // Files with just enough of a header: a Game Boy game with this Color flag,
 // and the rest.
@@ -49,6 +51,11 @@ const files = [
   ['Lib/nes/notes.txt', new Uint8Array(10)],
   ['Lib/gb/Damaged.gb', new Uint8Array(0x8000)],
   ['Lib/snes/Tiny.smc', new Uint8Array(100)],
+  // Box art, and what is not: a game in its folder, a picture elsewhere.
+  ['Lib/snes/boxart/Super (USA).png', new Uint8Array(100)],
+  ['Lib/snes/boxart/Not a game here (USA).sfc', new Uint8Array(0x8000)],
+  ['Lib/snes/boxart/._Super (USA).png', new Uint8Array(100)],
+  ['Lib/snes/Super (USA).png', new Uint8Array(100)],
 ].map(([p, b]) => {
   const f = file(p, b);
   Object.defineProperty(f, 'webkitRelativePath', { value: p });
@@ -96,5 +103,19 @@ if (gotDrop !== want) {
   console.log(`FAIL dropped folder\n--- got\n${gotDrop}\n--- want\n${want}`);
   bad++;
 }
+// Box art is found by the game's name, beside the game, and by nothing else.
+assert.deepEqual(pictures(listPicked(files)), ['snes/boxart/Super (USA).png']);
+assert.deepEqual(pictures(await listEntry(entryTree())), ['snes/boxart/Super (USA).png']);
+const art = artIndex(['snes/BoxArt/Super (USA).PNG', 'gb/boxart/Pok\u00e9 (USA).jpg',
+  'boxart/Top.webp', 'nes/boxart/This _ That_ (USA).png', 'nes/boxart/Mr. Hero.png']);
+for (const [game, picture] of [
+  ['snes/Super (USA).sfc', 'snes/BoxArt/Super (USA).PNG'],
+  ['snes/Super (Europe).sfc', undefined], ['snes/Super.sfc', undefined],
+  ['gb/Super (USA).gb', undefined], ['snes/old/Super (USA).sfc', undefined],
+  ['gb/Poke\u0301 (USA).gb', 'gb/boxart/Pok\u00e9 (USA).jpg'], ['Top.nes', 'boxart/Top.webp'],
+  ['nes/This & That? (USA).nes', 'nes/boxart/This _ That_ (USA).png'],
+  ['nes/Mr. Hero.nes', 'nes/boxart/Mr. Hero.png'],
+]) assert.equal(findPicture(art, game), picture, game);
+
 console.log(bad ? `${bad} problem(s)` : 'library scan: PASS');
 process.exit(bad ? 1 : 0);

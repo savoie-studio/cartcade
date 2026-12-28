@@ -5,8 +5,10 @@
 //   title()   the heading of the menu
 //   rows()    [{ label, value, run, change }]: `run` is for choosing the row,
 //             `change(-1 or 1)` for going left and right through its values
-//   games()   [{ id, name, note, games: [{ title, tags, thumb, play }] }],
-//             one tab each; `note` is shown where there are none
+//   games()   [{ id, name, note, games: [{ title, tags, thumb, art, play }] }],
+//             one tab each; `note` is shown where there are none. `thumb` is
+//             a picture's address, and `art` a function that promises one,
+//             called once the game comes into view
 //   hasGame() whether one is running, so that Back can return to it
 //   closed()  called after the menu closes
 const HOLD_MS = 400, REPEAT_MS = 90;     // a direction held down goes on moving
@@ -199,15 +201,12 @@ export class BigMenu {
     back.onclick = () => this.open('menu');
     bar.append(back);
     const { games, note } = this.tabs.find(t => t.id === this.tab);
-    const list = make('div', `menu-games${games.some(g => g.thumb) ? ' pictures' : ''}`,
+    const pictures = games.some(g => g.thumb || g.art);
+    this.arrivals?.disconnect();
+    const list = make('div', `menu-games${games.some(g => g.thumb) ? '' : ' covers'}`,
       ...games.map(g => {
         const b = make('button', 'menu-item');
-        if (g.thumb) {
-          const img = make('img', '');
-          img.src = g.thumb;
-          img.alt = '';
-          b.append(img);
-        }
+        if (pictures) b.append(this.#picture(g));
         b.append(make('span', '', g.title), make('span', 'menu-value', g.tags));
         b.onclick = () => g.play();
         return b;
@@ -216,9 +215,37 @@ export class BigMenu {
     const letters = make('div', 'menu-letters');
     letters.hidden = true;
     this.root.replaceChildren(bar, letters, list, this.#hint());
+    this.#awaitArt(list);
     bar.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: 'nearest' });
     const items = this.#items();
     this.#focus(items[Math.min(this.places[this.tab] ?? 0, items.length - 1)] ?? back);
+  }
+
+  // A game's picture, with its title there until there is one.
+  #picture({ title, thumb, art }) {
+    const box = make('span', 'menu-picture');
+    const show = url => {
+      if (!url) return;
+      const img = make('img', '');
+      img.src = url;
+      img.alt = '';
+      box.replaceChildren(img);
+    };
+    if (!thumb) box.append(title);
+    if (thumb) show(thumb); else if (art) box.load = () => art().then(show);
+    return box;
+  }
+
+  // Box art is read as it comes into view.
+  #awaitArt(list) {
+    this.arrivals = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) if (isIntersecting) {
+        this.arrivals.unobserve(target);
+        target.load();
+      }
+    }, { root: list, rootMargin: '100% 0px' });
+    for (const box of list.querySelectorAll('.menu-picture'))
+      if (box.load) this.arrivals.observe(box);
   }
 
   #otherTab(by) {
