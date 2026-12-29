@@ -109,6 +109,10 @@ async function launch(sound = '--autoplay-policy=no-user-gesture-required') {
     pending.set(++id, r);
     ws.send(JSON.stringify({ id, method, params }));
   });
+  // What a test saves goes with the profile, never to the user's Downloads.
+  const kept = await send('Browser.setDownloadBehavior',
+    { behavior: 'allow', downloadPath: profile });
+  if (kept.error) throw new Error('downloads: ' + kept.error.message);
   const close = async () => {
     ws.close();
     // Ended outright: nothing in its profile is worth a tidy shutdown.
