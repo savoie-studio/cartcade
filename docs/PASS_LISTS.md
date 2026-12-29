@@ -75,7 +75,7 @@ What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PUR
 - **by hand** 56 units started and played for a minute with scripted buttons, with every play button checked for an effect, and drawn in both views with their artwork.
 - **not checked** Against a real unit.
 
-## Nintendo 64 (trial)
+## Nintendo 64
 
 - **auto** Our test cartridge (`n64_synthetic_rom.mjs`): 24 cases for the CPU, FPU, TLB, RSP, EEPROM and cartridge, then the picture (with its blanked edges), sound, controller, paks, states, resets and overclock.
 - **auto** A second one (`n64_gbpak.mjs`): the Transfer Pak's power, banks, saves and clock with four kinds of Game Boy chip, what a save state keeps of it, and a motor in each controller.

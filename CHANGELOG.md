@@ -27,6 +27,7 @@
   - Game Boy Advance: Golden Sun: The Lost Age, Mario Golf: Advance Tour and Mario Tennis: Power Tour no longer stop when it is on.
   - NES and Super Nintendo: it starts 10 seconds after the game does. Many games stopped on a black screen when they started up faster (Zombies Ate My Neighbors, B.O.B., Tuff E Nuff, Super Valis IV, both Dizzy games, Firehawk and others).
   - A few games that stop later when faster now always run at normal speed: Aero the Acro-Bat, Chester Cheetah: Wild Wild Quest, Super International Cricket, Super Cars, Iridion 3D and Starshot. Milo's Astro Lanes goes up to 150%.
+- Nintendo 64 is no longer on trial: it is a full part of the player, like the other systems.
 - Nintendo 64: Donkey Kong 64's story scenes after starting a new game no longer freeze. They could at any speed; fast forward only got there sooner.
 - Nintendo 64: Donald Duck: Goin' Quackers always runs at normal speed. With the CPU overclock, Donald could freeze for good after a conversation.
 - New layout: one slim bar with pause, fast forward, save and load, and settings in four tabs instead of one long list.

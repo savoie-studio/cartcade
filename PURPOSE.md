@@ -2,7 +2,7 @@
 
 ## Summary
 
-MULTI_EMU is a multi-system game emulator. It runs in a browser, works offline, and plays NES, Famicom Disk System, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo, Virtual Boy, Pokémon Mini and Game & Watch games, with Nintendo 64 on trial. Every system plugs into one shared player, so save states, in-game saves, controller mapping, and visual and audio filters work the same way everywhere. Each system has to pass a defined list of test programs and games. No games or BIOS files are included.
+MULTI_EMU is a multi-system game emulator. It runs in a browser, works offline, and plays NES, Famicom Disk System, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo, Nintendo 64, Virtual Boy, Pokémon Mini and Game & Watch games. Every system plugs into one shared player, so save states, in-game saves, controller mapping, and visual and audio filters work the same way everywhere. Each system has to pass a defined list of test programs and games. No games or BIOS files are included.
 
 It continues the work begun in NES_EMU, an earlier, unpublished NES emulator written in C, compiled to WebAssembly and run in a browser player.
 
@@ -19,7 +19,7 @@ It continues the work begun in NES_EMU, an earlier, unpublished NES emulator wri
 | Virtual Boy | In scope | Two pictures, one for each eye, which the player shows flat, for red and cyan glasses, or side by side. Needs no BIOS. |
 | Pokémon Mini | In scope | Eleven games. The BIOS is optional: the core has its own replacement. Shaking the console is a button. |
 | Game & Watch | In scope | The units from 1980 to 1991. The screen is a drawing, with the printed background and case from an artwork file of the user's own. |
-| Nintendo 64 (N64) | On trial | Its picture is drawn by the processor, not the graphics card, so states and tests stay exact. |
+| Nintendo 64 (N64) | In scope | Its picture is drawn by the processor, not the graphics card, so states and tests stay exact. |
 | Nintendo DS (NDS) | Stretch goal | Considered only after SNES is done. It needs the console's own BIOS and firmware, and may run too slowly in a browser. |
 | Nintendo 3DS | Out of scope | 3DS games are encrypted, so they need decryption keys taken from the user's own console, which is legally risky. It's also too heavy to run in a browser. |
 
@@ -43,7 +43,7 @@ These are shared across every system, not rebuilt for each one.
 
 ## Build order
 
-Steps 1 to 6 are done, and step 7 is in version 1.0 on trial.
+Steps 1 to 7 are done.
 
 1. The shared player and the interface every system plugs into, with save states designed in.
 2. NES, ported from NES_EMU.
@@ -51,5 +51,5 @@ Steps 1 to 6 are done, and step 7 is in version 1.0 on trial.
 4. Controller mapping, filters and save states, completed across all systems.
 5. GBA.
 6. SNES, starting with games that have no extra chips in the cartridge.
-7. N64, on trial.
+7. N64.
 8. NDS, if it's ever attempted.

@@ -4,7 +4,7 @@ A browser-based, multi-system game emulator. See [PURPOSE.md](PURPOSE.md) for it
 
 MULTI_EMU is an independent project. It is not affiliated with, endorsed by or sponsored by Nintendo or any other company. Console and game names are trademarks of their owners and are used only to say what the emulator works with. No games or BIOS files are included.
 
-**Version 1.0.** It plays NES, Famicom Disk System, Game Boy, Game Boy Color, Super Game Boy, Game Boy Advance, Super Nintendo, Virtual Boy, Pokémon Mini and Game & Watch games, and Nintendo 64 games on trial. [CHANGELOG.md](CHANGELOG.md) says what's in it, and [docs/PASS_LISTS.md](docs/PASS_LISTS.md) is each system's list of tests and games that make it "done", with the known failures.
+**Version 1.0.** It plays NES, Famicom Disk System, Game Boy, Game Boy Color, Super Game Boy, Game Boy Advance, Super Nintendo, Nintendo 64, Virtual Boy, Pokémon Mini and Game & Watch games. [CHANGELOG.md](CHANGELOG.md) says what's in it, and [docs/PASS_LISTS.md](docs/PASS_LISTS.md) is each system's list of tests and games that make it "done", with the known failures.
 
 - **NES:** the core of an earlier project, NES_EMU, with save states, more cartridge boards, closer timing and the Famicom Disk System. See [cores/nes/README.md](cores/nes/README.md).
 - **Game Boy, Color and Super Game Boy:** written for this project. See [cores/gb/README.md](cores/gb/README.md).
@@ -13,7 +13,7 @@ MULTI_EMU is an independent project. It is not affiliated with, endorsed by or s
 - **Virtual Boy:** written for this project; needs no BIOS file. See [cores/vb/README.md](cores/vb/README.md).
 - **Pokémon Mini:** written for this project; runs with or without the user's own BIOS file. See [cores/pm/README.md](cores/pm/README.md).
 - **Game & Watch:** written for this project. See [cores/gw/README.md](cores/gw/README.md).
-- **Nintendo 64 (trial):** written for this project; needs no BIOS file. See [cores/n64/README.md](cores/n64/README.md).
+- **Nintendo 64:** written for this project; needs no BIOS file. See [cores/n64/README.md](cores/n64/README.md).
 
 A built-in **Test system** exercises every part of the player without a game.
 

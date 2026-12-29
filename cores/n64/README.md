@@ -1,4 +1,4 @@
-# Nintendo 64 core (trial)
+# Nintendo 64 core
 
 Written for this project, under its MIT licence, from public descriptions of the hardware, such as n64brew.dev. Why it is built this way is in [docs/decisions/0002-n64-core.md](../../docs/decisions/0002-n64-core.md).
 
