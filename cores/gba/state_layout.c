@@ -2,7 +2,7 @@
 #include "../common/emu_common.h"
 
 static const char gba_now[] =
-    "532616\n"
+    "529488\n"
     "u4*16 0 cpu.r\n"
     "u4 64 cpu.cpsr\n"
     "u4*6 68 cpu.spsr\n"
@@ -220,24 +220,7 @@ static const char gba_now[] =
     "u4 529468 tilt_x\n"
     "u4 529472 tilt_y\n"
     "u4 529476 tilt_armed\n"
-    "u4 529480 rumble_cycles\n"
-    "u1*2 529484 er_ctrl\n"
-    "u1*2 529486 er_light\n"
-    "u1*48 529488 er_limits\n"
-    "u4 529536 er_plain\n"
-    "u4 529540 er_reset\n"
-    "u1*128 529544 er_camera\n"
-    "u1 529672 er_sio_mode\n"
-    "u1 529673 er_sio_bit\n"
-    "u1 529674 er_sio_byte\n"
-    "u1 529675 er_sio_index\n"
-    "u4 529676 er_line\n"
-    "u4 529680 er_cycles\n"
-    "u1*2912 529684 er_strip\n"
-    "u4 532596 er_strip_size\n"
-    "u4 532600 er_wait\n"
-    "s4 532604 er_x\n"
-    "u4 532608 er_whole\n";
+    "u4 529480 rumble_cycles\n";
 static const char gba_base[] =
     "528056\n"
     "u4*16 0 cpu.r\n"

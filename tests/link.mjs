@@ -139,14 +139,6 @@ if (process.argv[1]?.endsWith('link.mjs')) {
         else for (const core of [a, b]) assert.notEqual(words(core, 512)[511], 0);
       });
 
-  check('an e-Reader is the second on the cable, whichever was open', () => {
-    const reader = advance(0x8000, 0x6003, 0), game = advance(0x1000, 0x6003, 1);
-    reader.set(new TextEncoder().encode('PSAE'), 0xAC);
-    const want = count(512, i => (0x80001000 + i * 0x10001) >>> 0);
-    for (const games of [[reader, game], [game, reader]])
-      for (const core of pair('gba', ...games, 60).cores) same(words(core, 512), want);
-  });
-
   check('the same games give the same result', () => {
     const run = () => {
       const { cores, cable } = pair('gba', advance(1, 0x6003, 1), advance(2, 0x6003, 0), 20);

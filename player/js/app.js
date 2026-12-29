@@ -4,7 +4,7 @@
 import { Core, BIOS, tagState, stateForGame, untagState } from './core.js';
 import { SYSTEMS, systemById, systemForFile, GB_MODELS, NES_REGIONS, nesRegion, VB_VIEWS,
   VB_COLORS } from './systems.js';
-import { FEATURES, SYSTEM_COUNT, nameOf, listed, isOn, goesWith, lessWithout, waysOn, needsText,
+import { FEATURES, SYSTEM_COUNT, nameOf, listed, isOn, goesWith, waysOn, needsText,
   featuresOfName, featuresOfGame, dataOf, forgetSettings } from './features.js';
 import { GW_VIEWS, gwPicture } from './gw.js';
 import { CORE_INFO } from './cores.js';
@@ -25,7 +25,6 @@ import { Audio, AUDIO_FILTERS } from './audio.js';
 import { readTilt, Rumble, CameraFeed } from './extras.js';
 import { LinkCable } from './link.js';
 import { Printer, drawPaper } from './printer.js';
-import { CardStack, isCard, readCards } from './cards.js';
 import { ART_FOLDER, artIndex, findPicture } from './art.js';
 import { KINDS, scan, pictures, listHandle, listPicked, listEntry, fileFromHandle,
   splitName } from './library.js';
@@ -147,7 +146,6 @@ async function openFile(file, from = null, beside = null) {
   loading = true;
   try {
     if (session?.gw && await takeGwArtwork(file)) return;
-    if (await takeCards([file])) return;
     const game = await readGameFile(file);
     if (game.gw) game.gw.artwork = await beside?.(`artwork/${file.name}`) ?? null;
     if (!game.system.core) throw new Error(`${game.system.name} games aren't supported yet.`);
@@ -221,8 +219,8 @@ async function startGame({ name, bytes, system, from, gw = null }) {
     ports: core.info.ports, setRegion,
     lcdFor: () => system.lcdColors?.(bytes, gbModel()) ?? null,
     record, ran: 0, resumed: false,
-    saveFailed: false, saveUnread, link: null, printer: null, reader: null,
-    cards: new CardStack(), carts: [null, null, null, null] };
+    saveFailed: false, saveUnread, link: null, printer: null,
+    carts: [null, null, null, null] };
   if (settings.slot === LAST) settings.slot = 1;
   held = takeOwn(settings, record, core.info.system_id);
   showSettings();
@@ -486,7 +484,6 @@ function loop(t) {
     pointer.frame(core, settings.scopeTurbo);
     session.cheats?.engine.run();
     beforeFrame();
-    if (session.reader && session.cards.feed(session.reader)) showCards();
     if (link) link.cable.runFrame();
     else if (session.printer) session.printer.runFrame();
     else core.runFrame();
@@ -2645,8 +2642,8 @@ function setUpExtras() {
   const cable = session.core.hasLink() && enabled('link');
   $('extras').hidden = !paks && !sides && !cable && !special;
   $('extras').querySelector('summary').textContent = paks ? 'Controller Paks and rumble'
-    : sides ? 'Disk' : !cable ? (x.cards ? 'Cards' : 'Cartridge extras')
-    : (x.cards ? 'Cards and link cable' : special ? 'Cartridge extras, link cable' : 'Link cable') +
+    : sides ? 'Disk' : !cable ? 'Cartridge extras'
+    : (special ? 'Cartridge extras, link cable' : 'Link cable') +
       (session.core.info.system_id === 'gb' && enabled('printer') ? ' and printer' : '');
   $('extras-link').hidden = !cable;
   showLink();
@@ -3009,65 +3006,7 @@ function showLink() {
     ? 'The printer is ready. Print from the game; the paper comes out here.'
     : 'Prints Game Boy Camera photos, the Pokédex and more, in games made for it.';
   $('printer-plug').textContent = printer ? 'Unplug the printer' : 'Plug in the printer';
-  if (session) session.reader = !enabled('ereader') ? null
-    : [session.core, link?.core].find(c => c?.extras().cards) ?? null;
-  showCards();
 }
-
-// ---- e-Reader cards ----
-// session.reader: the core with the card reader, this game's or the linked
-// one's. session.cards: the strips waiting for it (cards.js).
-
-// Takes the cards in these files. Returns false if there are none.
-async function takeCards(files) {
-  const s = session;
-  if (!s?.reader && !files.some(isCard)) return false;
-  const cards = await readCards(files);
-  if (!cards.length) return false;
-  if (!enabled('ereader'))
-    throw new Error('These are e-Reader cards, and the e-Reader is turned off: see System, ' +
-      'Systems and features.');
-  if (!s?.reader)
-    throw new Error('These are e-Reader cards. Open the e-Reader\'s own game first, then add ' +
-      'them.');
-  if (s !== session) return true;
-  s.cards.replace(cards);
-  showCards();
-  $('cards-list').scrollTop = 0;
-  status((cards.length === 1 ? `${cards[0].name} is ready.` : `${cards.length} strips are ready.`) +
-    ' Choose Scan Card in the game.', 'ok');
-  return true;
-}
-
-// The panel's part about them: a button for each strip, to scan it next.
-function showCards() {
-  $('extras-cards').hidden = !session?.reader;
-  if (!session?.reader) return;
-  const { cards, next } = session.cards;
-  $('cards-note').textContent = !cards.length ? 'Choose the files of a card (.raw), or of all ' +
-      'the cards a game needs. Each goes through when the e-Reader asks for one.'
-    : next < cards.length ? `Next: ${cards[next].name}. It goes through when the e-Reader asks ` +
-      'for a card.'
-    : 'Every strip went through. Choose one here to scan it again.';
-  $('cards-list').hidden = !cards.length;
-  $('cards-list').replaceChildren(...cards.map((card, i) => {
-    const b = document.createElement('button');
-    b.textContent = card.name;
-    b.title = i < next ? 'Scanned. Choose it to scan it again.' : 'Choose it to scan it next.';
-    if (i < next) b.className = 'done';
-    if (i === next) b.setAttribute('aria-current', 'true');
-    b.onclick = () => { session.cards.choose(i); showCards(); };
-    return b;
-  }));
-  $('cards-list').querySelector('[aria-current]')?.scrollIntoView?.({ block: 'nearest' });
-}
-$('cards-file').onchange = ev => {
-  const files = [...ev.target.files];
-  ev.target.value = '';
-  takeCards(files).then(taken => {
-    if (!taken && files.length) throw new Error('There are no e-Reader cards (.raw) in there.');
-  }).catch(fail);
-};
 
 // ---- Game Boy Printer ----
 // session.printer: a Printer (printer.js) in place of a second game. What it
@@ -3219,10 +3158,6 @@ stage.addEventListener('drop', ev => {
       handle: it.getAsFileSystemHandle?.().catch(() => null) }))
     .filter(d => d.entry?.isDirectory);
   if (dirs.length) { addDroppedFolders(dirs); return; }
-  if ([...ev.dataTransfer.files].some(isCard)) {
-    takeCards([...ev.dataTransfer.files]).catch(fail);
-    return;
-  }
   const f = ev.dataTransfer.files[0];
   if (f) openFile(f);
 });
@@ -4036,7 +3971,6 @@ async function turnOff(id) {
     const answer = await ask({ title: `Turn off ${name}?`, text: [
       others.length && `This also turns off ${listed(others.map(nameOf))}, which ` +
         `${others.length === 1 ? 'needs' : 'need'} it.`,
-      ...lessWithout(id, settings.off),
       playing && `${session.name} will be closed. Its save is stored first.`,
       stored.length ? `Still stored: ${listed(stored)}. They are only hidden, and come back when ` +
         'you turn it on again, unless you delete them.'

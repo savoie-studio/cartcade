@@ -34,7 +34,6 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  *   redraw_from            a line being redrawn; none between frames
  *   gba_light gba_tilt_x gba_tilt_y gba_spin
  *                          the host's sensor input
- *   card_buf               a card strip on its way in (gba_ereader.c)
  *   gba_clock_held         a host setting, for fast forward
  *   link_end link_until link_base frame_open link_busy link_from link_to
  *   link_due link_out link_seen
@@ -62,7 +61,7 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  *                          scratch buffers within one line or one BIOS call
  *   debug_regs             test-tool output only
  * GBA_STATE_EXCLUDED: gba_rom gba_rom_size gba_rom_mask rom_buf rom_hash
- *   normal_speed gba_clock_held card_buf
+ *   normal_speed gba_clock_held
  *   link_end link_until link_base frame_open link_busy link_from link_to
  *   link_due link_out link_seen
  *   cart_locked cart_prints gba_bios gba_bios_real bios_buf bios_sum sin_table
@@ -163,7 +162,6 @@ static void power_on(void) {
         g.io[0x300] = 1;
     }
     ppu_reset(gba_bios_real);
-    ereader_reset();
 }
 
 EMU_EXPORT s32 emu_load_rom(u32 size) {
@@ -318,11 +316,10 @@ EMU_EXPORT u8  *emu_save_ram(void) { return save_size() ? g.save : 0; }
 EMU_EXPORT u32  emu_save_ram_size(void) { return save_size(); }
 
 /* Cartridges with sensors or a motor: 1 tilt sensor, 2 gyro sensor, 4
- * motor, 16 light sensor, 32 card reader (8, a camera, is only on the Game Boy). */
+ * motor, 16 light sensor (8, a camera, is only on the Game Boy). */
 EMU_EXPORT u32 emu_cart_extras(void) {
     return !loaded ? 0 : (cart_gpio & GPIO_TILT ? 1u : 0) | (cart_gpio & GPIO_GYRO ? 2u : 0) |
-           (cart_gpio & GPIO_RUMBLE ? 4u : 0) | (cart_gpio & GPIO_SOLAR ? 16u : 0) |
-           (cart_gpio & GPIO_EREADER ? 32u : 0);
+           (cart_gpio & GPIO_RUMBLE ? 4u : 0) | (cart_gpio & GPIO_SOLAR ? 16u : 0);
 }
 /* How the console is held and turned, for the next frame (gba_gpio.c). */
 EMU_EXPORT void emu_set_tilt(s32 x, s32 y, s32 spin) {
@@ -392,9 +389,7 @@ EMU_EXPORT s32 emu_state_load(u32 size) {
         || s->eeprom_addr > 0x80000400u || s->vcount >= GBA_LINES
         || s->line_cycle >= GBA_LINE_CYCLES || s->apu.w_bank > 1 || s->apu.w_pos >= 64
         || s->apu.fs_step > 7 || s->apu.n_divisor > 7 || s->gpio_features != cart_gpio
-        || s->rtc_step > 2 || s->rtc_bits_read > 7 || s->rtc_count > 7 || s->rtc_index > 7
-        || (s->er_strip_size && s->er_strip_size != EREADER_STRIP_MAX && s->er_strip_size != 1872)
-        || s->er_line >= 280 || s->er_sio_index > 127 || s->er_sio_bit > 9)
+        || s->rtc_step > 2 || s->rtc_bits_read > 7 || s->rtc_count > 7 || s->rtc_index > 7)
         return emu_fail(EMU_ERR_STATE, "Save state is damaged.");
     for (i = 0; i < 2; i++)
         if (s->apu.sq[i].duty > 3 || s->apu.sq[i].duty_pos > 7 || s->apu.fifo_read[i] > 31

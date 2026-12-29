@@ -411,7 +411,7 @@ const DATA = 0x080000C4, DIR = 0x080000C6, CONTROL = 0x080000C8;
   assert.equal(dark - sunny, 180, 'light sensor');
 }
 assert.deepEqual(Object.values((await boot('gba', gbaCart('ABCE', []))).extras()),
-  Array(6).fill(false));
+  Array(5).fill(false));
 
 // ---- Super Nintendo. ops as for the Game Boy, with 24-bit addresses.
 // Without a header, only the vectors are there, as on some unlicensed boards.

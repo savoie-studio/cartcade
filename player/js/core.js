@@ -10,8 +10,6 @@ const STRING_FIELDS = ['system_id', 'system_name', 'core_version', 'extensions']
 export const API_VERSION = 1;
 export const BIOS = { NONE: 0, OPTIONAL: 1, REQUIRED: 2 };
 
-const CARD_BYTES = 2912;    // the longest strip of dots on an e-Reader card
-
 const modules = new Map(); // url -> Promise<WebAssembly.Module>
 
 // ---- tags on save states ----
@@ -337,7 +335,7 @@ export class Core {
   extras() {
     const bits = this.e.emu_cart_extras?.() ?? 0;
     return { tilt: !!(bits & 1), gyro: !!(bits & 2), rumble: !!(bits & 4), camera: !!(bits & 8),
-      light: !!(bits & 16), cards: !!(bits & 32) };
+      light: !!(bits & 16) };
   }
   // 1024 is one g: positive x with the left side down, positive y with the
   // top down. spin: turning like a wheel, clockwise positive.
@@ -349,20 +347,6 @@ export class Core {
   }
   // What the camera's sensor sees: 128 x 112 shades, 0 black.
   cameraPixels() { return this.#bytes(this.e.emu_camera_buffer(), 128 * 112); }
-
-  // The e-Reader's cards: puts a strip of dots in the slot. Returns whether
-  // it is one, from its size.
-  scanCard(bytes) {
-    if (bytes.length > CARD_BYTES) return false;
-    this.#bytes(this.e.emu_card_buffer(), bytes.length).set(bytes);
-    return !!this.e.emu_card_scan(bytes.length);
-  }
-  // Whether the reader's camera is on, whether a card is in the slot, and
-  // whether the last one was seen to its end.
-  cardReader() {
-    const state = this.e.emu_card_state();
-    return { filming: !!(state & 1), busy: !!(state & 2), whole: !!(state & 4) };
-  }
 
   // Moves a cartridge's clock on by time the game wasn't running. Returns
   // whether this cartridge has a clock.

@@ -7,7 +7,6 @@
 
 // name: in the list and in sentences. about: a line under it.
 // needs: all of these must be on. any: at least one of these must be.
-// less: what it can no longer do, though it stays on, without another one.
 // title: for a feature that is a cartridge of its own, the names it goes by
 // (library.js knows a game only by its name), with `system` it belongs to.
 // settings: what goes back to the defaults when its data is deleted.
@@ -30,10 +29,6 @@ export const FEATURES = [
     needs: ['gb'], system: 'gb', title: /^(game\s?boy|pocket) camera\b/i },
   { id: 'sgb', name: 'Super Game Boy', about: 'Borders and colors for Game Boy games.',
     needs: ['gb'] },
-  { id: 'ereader', name: 'e-Reader', about: 'The e-Reader cartridge and its cards.',
-    needs: ['gba'], system: 'gba', title: /^(card )?e-?reader\b/i,
-    less: { link: 'The e-Reader can\'t send cards to Super Mario Advance 4 or Pokémon Ruby and ' +
-      'Sapphire.' } },
   { id: 'transfer', name: 'Transfer Pak', about: 'Game Boy games in a Nintendo 64 controller.',
     needs: ['n64', 'gb'] },
   { id: 'guns', name: 'Light guns', about: 'The Zapper and the Super Scope.',
@@ -79,13 +74,6 @@ export function goesWith(id, off) {
     .map(f => f.id);
 }
 
-// What the ones that stay on can't do without it and what goes with it.
-export function lessWithout(id, off) {
-  const after = [...off, id];
-  return FEATURES.filter(f => isOn(f.id, after)).flatMap(f => Object.entries(f.less ?? {})
-    .filter(([other]) => isOn(other, off) && !isOn(other, after)).map(([, text]) => text));
-}
-
 // The ways to turn one on: for each, everything that must leave the list, this
 // one included. There are several where any one of some systems will do.
 export function waysOn(id, off) {
@@ -119,8 +107,6 @@ export function featuresOfName(kind, name) {
 
 // The same for a game that was read, which is known by its header.
 export function featuresOfGame({ system, bytes }) {
-  const code = String.fromCharCode(...bytes.subarray(0xAC, 0xAF));
-  if (system.id === 'gba' && code === 'PSA') return ['gba', 'ereader'];
   if (system.id === 'gb' && bytes[0x147] === 0xFC) return ['gb', 'camera'];
   return [system.id];
 }

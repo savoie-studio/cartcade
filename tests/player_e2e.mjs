@@ -19,7 +19,6 @@ import { buildRom as pakCheck } from './n64_gbpak.mjs';
 import { makeBios, makeDisk } from './made_disk.mjs';
 import { gameBoy as linkedGame } from './link.mjs';
 import { packet, rows, sender } from './printer.mjs';
-import { camera, strip } from './ereader.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -2131,37 +2130,10 @@ async function linkChecks(send) {
     want('back', !$('extras-printer').hidden && $('printer-plug').textContent.startsWith('Plug'));
     document.querySelectorAll('.paper button')[1].click();
     return !document.querySelector('.paper') && $('printer-keep').hidden;`);
-  const cardSet = await zipped({ 'Made-up Card 4.raw': strip(1872, 4),
-    'Made-up Card 3.raw': strip(1872, 3) });
-  await check('e-Reader cards go through one after another, and can go again', `
-    const cards = async files => {
-      const dt = new DataTransfer();
-      for (const [name, data] of files) dt.items.add(new File([bytes(data)], name));
-      $('cards-file').files = dt.files;
-      $('cards-file').dispatchEvent(new Event('change'));
-      await sleep(300);
-    };
-    const ten = ['Made-up Card 10.raw', '${base64(strip(1872, 1))}'];
-    const nine = ['Made-up Card 9.raw', '${base64(strip(2912, 2))}'];
-    await give('file', bytes(ten[1]), ten[0]);
-    want('no reader', said().includes("Open the e-Reader's own game first"));
-    await give('file', bytes('${base64(camera())}'), 'reader.gba');
-    want('offered', !$('extras-cards').hidden && $('cards-list').hidden);
-    await cards([ten, nine]);
-    const strips = () => [...$('cards-list').children];
-    want('in order', strips().map(b => b.textContent).join() === 'Made-up Card 9,Made-up Card 10');
-    await sleep(600);
-    want('the first went', strips()[0].className === 'done' && !strips()[1].className);
-    $('fast').click(); await sleep(3500); $('fast').click();
-    want('both went', strips().every(b => b.className === 'done') &&
-      $('cards-note').textContent.startsWith('Every strip'));
-    strips()[1].click(); await sleep(300);
-    want('again', $('cards-note').textContent.startsWith('Every strip'));
-    await cards([['bad.raw', btoa('no card')]]);
-    want('a wrong one', said().includes("isn't an e-Reader card") && strips().length === 2);
-    await cards([['set.zip', '${base64(cardSet)}']]);
-    want('a ZIP', strips().map(b => b.textContent).join() === 'Made-up Card 3,Made-up Card 4');
-    return true;`);
+  // A cartridge that is a feature of its own, by its header.
+  const camera = Uint8Array.from(linkedGame(0x35, 0x81, false, true));
+  camera.set([0xCE, 0xED, 0x66], 0x104);  // the mark the library looks for
+  camera[0x147] = 0xFC;
   // Systems and features. The switches of the page, and its question.
   const switches = `
     const box = id => document.querySelector('[data-feature="' + id + '"] input');
@@ -2178,13 +2150,12 @@ async function linkChecks(send) {
   await check('turning off the link cable names what goes with it, and hides both', `${switches}
     await turn('link');
     want('asked ' + asked(), asked().includes('also turns off Game Boy Printer') &&
-      asked().includes("can't send cards") &&
       $('ask-buttons').lastChild === document.activeElement);
     await press('Cancel');
     want('canceled', !asked() && box('link').checked && !$('extras-link').hidden);
     await turn('link'); await press('Turn off');
     want('off', !box('link').checked && !box('printer').checked && $('extras-link').hidden &&
-      !$('extras-cards').hidden && stored() === 'link');
+      stored() === 'link');
     want('no shortcut', !$('hotkey-table').textContent.includes('linked'));
     await turn('printer');
     want('asked back ' + asked(), asked().includes('It needs Link cable'));
@@ -2194,17 +2165,18 @@ async function linkChecks(send) {
     return true;`);
   await check('a game of something turned off closes, and opening it offers to turn it on', `
     ${switches}
-    await turn('ereader');
-    want('asked ' + asked(), asked().includes('reader.gba will be closed'));
+    const camera = bytes('${base64(camera)}');
+    await give('file', camera, 'camera.gb');
+    await turn('camera');
+    want('asked ' + asked(), asked().includes('camera.gb will be closed'));
     await press('Turn off');
-    want('closed', !$('game-title').textContent && !box('ereader').checked && box('gba').checked);
-    const reader = bytes('${base64(camera())}');
-    await give('file', reader, 'reader.gba');
-    want('offered ' + asked(), asked().includes('e-Reader is turned off'));
+    want('closed', !$('game-title').textContent && !box('camera').checked && box('gb').checked);
+    await give('file', camera, 'camera.gb');
+    want('offered ' + asked(), asked().includes('Game Boy Camera is turned off'));
     await press('Cancel');
-    want('left', !$('game-title').textContent && !box('ereader').checked);
-    await give('file', reader, 'reader.gba'); await press('Turn on and open');
-    want('opened', $('game-title').textContent.includes('reader.gba') && box('ereader').checked);
+    want('left', !$('game-title').textContent && !box('camera').checked);
+    await give('file', camera, 'camera.gb'); await press('Turn on and open');
+    want('opened', $('game-title').textContent.includes('camera.gb') && box('camera').checked);
     return true;`);
   await check('a system turned off is hidden with its data, which can be deleted then', `
     ${switches}
@@ -2255,24 +2227,22 @@ async function linkChecks(send) {
   const dir = mkdtempSync(join(tmpdir(), 'multi-emu-games-')), folder = join(dir, 'Games');
   try {
     mkdirSync(folder);
-    const reader = Uint8Array.from(camera());
-    reader[0xB2] = 0x96;                    // the mark the library looks for
-    for (const [name, data] of [['e-Reader (USA).gba', reader], ['Other.gba', reader],
+    for (const [name, data] of [['Game Boy Camera (USA).gb', camera], ['Other.gb', camera],
       ['Depth.vb', virtualBoy()]]) writeFileSync(join(folder, name), data);
     await dropOn(send, 'stage', [folder]);
     await check('the library leaves out the games of what is turned off', `${switches}
       const listed = () => [...$('lib-list').querySelectorAll('.t')].map(t => t.textContent)
         .sort().join();
-      want('all ' + listed(), listed() === 'Depth,Other,e-Reader');
+      want('all ' + listed(), listed() === 'Depth,Game Boy Camera,Other');
       await turn('vb'); await press('Turn off');
-      await turn('ereader'); await press('Turn off');
+      await turn('camera'); await press('Turn off');
       want('fewer ' + listed(), listed() === 'Other' &&
         !$('lib-kinds').textContent.includes('Virtual Boy') &&
         $('lib-folders').textContent.includes('1 game'));
-      await turn('gba'); await press('Turn off');
+      await turn('gb'); await press('Turn off');
       want('none', !listed() && $('lib-note').textContent.includes('turned off'));
-      await turn('ereader'); await press('Turn on'); await turn('vb');
-      want('back ' + listed(), listed() === 'Depth,Other,e-Reader' && !stored());
+      await turn('camera'); await press('Turn on'); await turn('vb');
+      want('back ' + listed(), listed() === 'Depth,Game Boy Camera,Other' && !stored());
       return true;`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
   return results;

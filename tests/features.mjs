@@ -5,7 +5,7 @@
 // Usage: node tests/features.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FEATURES, SYSTEM_COUNT, isOn, goesWith, lessWithout, waysOn, listed, featuresOfName,
+import { FEATURES, SYSTEM_COUNT, isOn, goesWith, waysOn, listed, featuresOfName,
   featuresOfGame, dataOf, forgetSettings } from '../player/js/features.js';
 import { SYSTEMS } from '../player/js/systems.js';
 import { KINDS } from '../player/js/library.js';
@@ -46,11 +46,8 @@ for (const a of ids) for (const b of ids) {
 }
 assert.deepEqual(goesWith('link', []), ['printer']);
 assert.deepEqual(goesWith('gb', []), ['printer', 'camera', 'sgb', 'transfer']);
-assert.deepEqual(goesWith('gba', []), ['ereader']);
-assert.deepEqual(goesWith('gba', ['gb']), ['link', 'ereader']);
-assert.equal(lessWithout('link', []).length, 1);
-assert.equal(lessWithout('link', ['ereader']).length, 0);
-assert.equal(lessWithout('gba', []).length, 0);         // the e-Reader goes too
+assert.deepEqual(goesWith('gba', ['gb']), ['link']);
+assert.deepEqual(goesWith('gba', []), []);
 assert.deepEqual(waysOn('link', ['gb', 'gba']), [['link', 'gb'], ['link', 'gba']]);
 assert.deepEqual(waysOn('printer', ['gb', 'gba', 'link']), [['printer', 'gb', 'link']]);
 assert.equal(listed(['A', 'B', 'C'], 'or'), 'A, B or C');
@@ -63,10 +60,8 @@ assert.equal(accessoryFor('snes', 'auto', 0, 3, without('multitap')), 'pad');
 assert.equal(accessoryFor('snes', 'mouse2', 0, 1, without('guns')), 'mouse2');
 
 // Cartridges that are a feature themselves, by name and by header.
-assert.deepEqual(featuresOfName('gba', 'e-Reader (USA).gba'), ['gba', 'ereader']);
-assert.deepEqual(featuresOfName('gba', 'Card e-Reader+ (Japan).zip'), ['gba', 'ereader']);
-assert.deepEqual(featuresOfName('gba', 'Some Game (USA) (e-Reader).gba'), ['gba']);
 assert.deepEqual(featuresOfName('gb', 'Game Boy Camera (USA, Europe).gb'), ['gb', 'camera']);
+assert.deepEqual(featuresOfName('gb', 'Some Game (Game Boy Camera).gb'), ['gb']);
 assert.deepEqual(featuresOfName('gbc', 'x.gbc'), ['gb']);
 const header = (at, ...values) => {
   const rom = new Uint8Array(0x200);
@@ -74,7 +69,6 @@ const header = (at, ...values) => {
   return rom;
 };
 const game = (id, bytes) => featuresOfGame({ system: { id }, bytes });
-assert.deepEqual(game('gba', header(0xAC, 0x50, 0x53, 0x41, 0x45)), ['gba', 'ereader']);
 assert.deepEqual(game('gb', header(0x147, 0xFC)), ['gb', 'camera']);
 assert.deepEqual(game('gb', header(0x147, 0x1B)), ['gb']);
 assert.deepEqual(game('test', new Uint8Array(0)), ['test']);
@@ -83,7 +77,7 @@ assert.deepEqual(game('test', new Uint8Array(0)), ['test']);
 const key = (system, n) => `${system}:${String(n).repeat(64)}`;
 const data = {
   saves: [[key('nes', 1), { name: 'Cart.nes' }], [key('nes', 2), { name: 'Disk.fds' }],
-    [key('nes', 3), {}], [key('gba', 4), { name: 'e-Reader (USA).gba' }],
+    [key('nes', 3), {}], [key('gba', 4), { name: 'One.gba' }],
     [key('gba', 5), { name: 'Other.gba' }], [`${key('gb', 6)}:2`, { name: 'Second copy of A.gb' }],
     [key('gb', 7), { name: 'Pocket Camera (Japan).gb' }], [key('vb', 8), { name: 'V.vb' }]],
   states: [[`${key('nes', 2)}:slot1`, { name: 'Disk.fds' }], [`${key('vb', 8)}:slot2`, {}]],
@@ -98,7 +92,6 @@ assert.deepEqual(count('nes'), [2, 0, 0, 0, 1]);
 assert.deepEqual(count('fds'), [1, 1, 1, 1, 1]);
 assert.deepEqual(count('gb'), [2, 0, 0, 1, 0]);
 assert.deepEqual(count('gba'), [2, 0, 0, 0, 0]);
-assert.deepEqual(count('ereader'), [1, 0, 0, 0, 0]);
 assert.deepEqual(count('camera'), [1, 0, 0, 0, 0]);
 assert.deepEqual(count('link'), [1, 0, 0, 0, 0]);
 assert.deepEqual(count('vb'), [1, 1, 1, 0, 0]);
