@@ -6,7 +6,7 @@ Cartcade is an independent project. It is not affiliated with, endorsed by or sp
 
 **How it was made.** Claude, an AI by Anthropic, wrote the code, the tests and these documents. savoie-studio decided what it should be, chose what went in and what came out, and found many of its bugs by playing. It is a personal project: use it, change it and share it as you like, but no support is promised.
 
-**What it plays.** This is newer than version 1.0, the last one with a number. It plays NES, Famicom Disk System, Game Boy, Game Boy Color, Super Game Boy, Game Boy Advance, Super Nintendo, Nintendo 64, Virtual Boy, Pokémon Mini and Game & Watch games. [CHANGELOG.md](CHANGELOG.md) says what's in it, and [docs/PASS_LISTS.md](docs/PASS_LISTS.md) is each system's list of tests and games that make it "done", with the known failures.
+**Version 1.1.** It plays NES, Famicom Disk System, Game Boy, Game Boy Color, Super Game Boy, Game Boy Advance, Super Nintendo, Nintendo 64, Virtual Boy, Pokémon Mini and Game & Watch games. [CHANGELOG.md](CHANGELOG.md) says what's in it, and [docs/PASS_LISTS.md](docs/PASS_LISTS.md) is each system's list of tests and games that make it "done", with the known failures.
 
 - **NES:** the core of an earlier, unpublished project, NES_EMU, with save states, more cartridge boards, closer timing and the Famicom Disk System. See [cores/nes/README.md](cores/nes/README.md).
 - **Game Boy, Color and Super Game Boy:** written for this project. See [cores/gb/README.md](cores/gb/README.md).
@@ -23,7 +23,7 @@ A built-in **Test system** exercises every part of the player without a game.
 
 The player comes in two forms. Both are here already built; `./build.sh` makes them again after a change.
 
-- **`dist/cartcade.html`, single file.** Everything is inside it: the page, styles, code, the audio worklet and every built core. Copy it anywhere and open it by double-clicking. It needs no server and no other files.
+- **`dist/cartcade.html`, single file.** Everything is inside it: the page, styles, code, the audio worklet and every built core. Copy it anywhere and open it by double-clicking. Each [release](https://github.com/savoie-studio/cartcade/releases) has it as a download. It needs no server and no other files.
 - **`player/`, separated files.** The same player as editable source files plus `player/cores/*.wasm`. It must be served from `http://localhost`, because browsers block its modules and audio on `file://` pages. Opened as a file, it shows a note saying so and disables Open game.
 
 ```sh

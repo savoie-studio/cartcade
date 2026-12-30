@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 1.1 (29 December 2026)
 
 - A new name: Cartcade, which was MULTI_EMU. Saves, save states and settings in the browser stay where they were, and older backups can still be imported. The single file is now `dist/cartcade.html`.
 - Pick up where you left off: closing a game keeps the place it was at, as Last played in the list of save-state slots. With "Open games where you left off" on, under Save states, games open there by themselves. A newer save you imported or played elsewhere always wins.
