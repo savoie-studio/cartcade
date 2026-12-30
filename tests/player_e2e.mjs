@@ -1363,15 +1363,20 @@ async function extrasChecks(send) {
       dt.items.add(new File([Uint8Array.from(atob('${kind(type)}'), c => c.charCodeAt(0))],
         'extras.gb'));
       $('file').files = dt.files; $('file').dispatchEvent(new Event('change')); await sleep(900);
+      // The first game can take longer to open on a busy computer.
+      for (let i = 0; i < 50 && !$('game-title').textContent.includes('extras.gb'); i++)
+        await sleep(100);
       const shown = ['tilt', 'rumble', 'light',
         'camera'].filter(n => !$('extras').hidden && !$('extras-' + n).hidden).join();
       ${body}`) === true]); } catch (err) { results.push([`${label}: ${err.message}`, false]); }
   };
   await inPage(send,
       `window.confirm = () => true; $('mute').checked || $('mute').click(); return true;`);
-  await check('a plain cartridge shows only the link cable', 0x10, `return shown === '' &&
-    !$('extras-link').hidden &&
-    $('extras').querySelector('summary').textContent === 'Link cable and printer';`);
+  await check('a plain cartridge shows only the link cable', 0x10, `
+    const title = $('extras').querySelector('summary').textContent;
+    if (shown || $('extras-link').hidden || title !== 'Link cable and printer')
+      throw new Error([shown, title, $('status').textContent].join(' / '));
+    return true;`);
   await check('a tilt cartridge shows its controls', 0x22, `return shown === 'tilt';`);
   await check('a rumble cartridge shows its switch', 0x1C, `return shown === 'rumble';`);
   await check('a camera sees a picture, and lets go of it', 0xFC, `
@@ -2078,6 +2083,29 @@ async function linkChecks(send) {
     const saves = Object.values(await kept()).sort().join();
     want('saves ' + saves, saves === [0x35, 0x94].sort().join());
     return true;`);
+  await check('a save imported for the second game restarts it alone, and is kept', `
+    // Byte 5 is one the games leave alone; they write 0 and 1 as they trade.
+    const all = async () => {
+      const db = await new Promise(r => {
+        const q = indexedDB.open('multi-emu'); q.onsuccess = () => r(q.result);
+      });
+      const q = db.transaction('saves').objectStore('saves').getAll();
+      const records = await new Promise(r => { q.onsuccess = () => r(q.result); });
+      db.close();
+      return Object.fromEntries(records.map(r => [r.name, r.bytes]));
+    };
+    const before = await all(), save = before['two.gb'].slice();
+    save[0] = save[1] = 0; save[5] = 0x77;
+    await give('link-import', new Uint8Array(save.length + 1), 'long.sav');
+    want('too long', said().includes('but this game uses') && (await all())['two.gb'][5] !== 0x77);
+    await give('link-import', save, 'two.sav');
+    want('imported', said().includes('Save imported for two.gb') && !$('link-out').hidden);
+    await sleep(3500);
+    const after = await all();
+    want('kept', after['two.gb'][5] === 0x77 && after['one.gb'][5] === before['one.gb'][5]);
+    want('still trading ' + after['two.gb'][0], after['two.gb'][0] === before['two.gb'][0] &&
+      after['two.gb'][1] === 0x5A);
+    return true;`);
   await check('F9 changes the game the player controls, and states wait', `
     key(window, 'F9'); key(window, 'F9', 'keyup');
     want('changed', said().includes('You control two') && note().includes('second game'));
@@ -2086,7 +2114,8 @@ async function linkChecks(send) {
     return true;`);
   await check('unplugged, the first game goes on alone', `
     $('link-out').click(); await sleep(600);
-    want('out', said().includes('cable is out') && $('link-out').hidden);
+    want('out', said().includes('cable is out') && $('link-out').hidden &&
+      $('link-import').parentElement.hidden);
     $('state-save').click(); await sleep(400);
     want('states again', said().includes('Saved state'));
     return true;`);

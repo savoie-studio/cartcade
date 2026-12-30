@@ -688,6 +688,18 @@ function saveTime(core, bytes) {
     ? new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 8, 8) : null;
 }
 
+// Puts an imported save in a console and restarts it. Returns the time (ms)
+// its clock goes on from: when the save was made, as it says itself, or the
+// file's date. A save without a clock (`length`, the file's, is short of one)
+// starts a new one.
+function startWithSave(core, bytes, length, fileDate) {
+  const time = saveTime(core, bytes), made = time?.getUint32(0, true) * 1000;
+  time?.setBigUint64(0, 0n, true);
+  core.setSaveRam(bytes);
+  core.reset(true);
+  return length < bytes.length - 4 ? Date.now() : made || fileDate || Date.now();
+}
+
 const unsaved = () => !!session && (session.saveFailed || session.carts.some(c => c?.saveFailed));
 function showSaveWarning() {
   $('save-warning').hidden = !unsaved();
@@ -2406,15 +2418,8 @@ $('save-import').onchange = async ev => {
     const given = new Uint8Array(await f.arrayBuffer()), { core } = session;
     const fit = core.hasPaks() ? fitN64Save(given, f.name, core)
       : fitSave(given, core.saveRamSize());
-    // The clock goes on from when the save was made: as it says itself, or
-    // the file's date. A save without a clock starts a new one.
-    const time = saveTime(core, fit.bytes), made = time?.getUint32(0, true) * 1000;
-    time?.setBigUint64(0, 0n, true);
-    core.setSaveRam(fit.bytes);
+    session.clockAt = startWithSave(core, fit.bytes, given.length, f.lastModified);
     session.saveUnread = false;             // the user chose this one instead
-    core.reset(true);
-    session.clockAt = given.length < fit.bytes.length - 4 ? Date.now() : made || f.lastModified ||
-      Date.now();
     syncClock();
     audio.clear();
     await flushSave(true);
@@ -2968,6 +2973,24 @@ async function unlinkGame() {
   return true;
 }
 
+// Gives the second game a save from a file, and restarts it. The first goes
+// on where it was: for it the cable was out for a moment.
+async function importLinkedSave(file) {
+  const s = session, link = s?.link;
+  const given = new Uint8Array(await file.arrayBuffer());
+  if (!link || s !== session || link !== s.link) return;
+  const cart = s.carts[LINKED], fit = fitSave(given, cart.size);
+  link.cable.unplug();
+  cart.clockAt = Math.min(Date.now(),
+    startWithSave(link.core, fit.bytes, given.length, file.lastModified));
+  link.cable = new LinkCable(s.core, link.core);
+  runCartClocks(s);
+  audio.clear();
+  if (!await flushSave(false) && cart.saveFailed) return;    // the warning says so
+  status(`Save imported for ${cart.name}${link.twin ? ' (second copy)' : ''}, which was ` +
+    `restarted so it reads it. ${fit.note}`, 'ok');
+}
+
 // The keyboard and first controller go to the other game, and its sound is
 // heard instead.
 function swapLinked() {
@@ -2997,7 +3020,7 @@ function showLink() {
       : cart.size ? 'It uses the save kept in this browser. ' : '') +
       `You control the ${link.second ? 'second' : 'first'} game. ${swapHint()}`;
   $('link-swap').hidden = $('link-out').hidden = !link;
-  $('link-save').hidden = !cart?.size;
+  $('link-save').hidden = $('link-import').parentElement.hidden = !cart?.size;
   const printer = !!session?.printer;
   $('link-note').hidden = $('link-pick').hidden = $('link-file').parentElement.hidden = printer;
   $('extras-printer').hidden = session?.core.info.system_id !== 'gb' || !!link ||
@@ -3082,6 +3105,11 @@ $('link-file').onchange = ev => {
 };
 $('link-swap').onclick = swapLinked;
 $('link-save').onclick = () => exportCartSave(session.carts[LINKED]);
+$('link-import').onchange = ev => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (f) importLinkedSave(f).catch(fail);
+};
 $('link-out').onclick = async () => {
   if (await unlinkGame()) status('The link cable is out.', 'ok');
 };
