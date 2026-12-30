@@ -1,6 +1,6 @@
 # Pass lists
 
-What each system has to pass to count as done (decision 3 in [PURPOSE.md](../PURPOSE.md)), and what it is known to fail. A known failure doesn't block a release; a new one does. `tests/run_all.sh` runs everything marked **auto**.
+What each system has to pass to count as done (decision 3 in [PURPOSE.md](PURPOSE.md)), and what it is known to fail. A known failure doesn't block a release; a new one does. `tests/run_all.sh` runs everything marked **auto**.
 
 ## Every system
 
