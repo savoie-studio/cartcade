@@ -1,6 +1,6 @@
 # Game Boy Advance core
 
-Written from scratch for MULTI_EMU. It's freestanding C with no C library, built to `player/cores/gba.wasm`.
+Written from scratch for Cartcade. It's freestanding C with no C library, built to `player/cores/gba.wasm`.
 
 ## What it runs
 
@@ -22,7 +22,7 @@ Written from scratch for MULTI_EMU. It's freestanding C with no C library, built
   - `gba_bios.c`: the built-in BIOS replacement.
   - `gba_gpio.c`: the cartridge port: clock, light, tilt and gyro sensors, and motor.
   - `gba_link.c`: the link cable.
-  - `gba_core.c`: the MULTI_EMU interface.
+  - `gba_core.c`: the Cartcade interface.
 - **One struct holds the whole machine.** All machine state is in `GBA g` (`gba.h`), which contains no pointers. A save state is a ROM hash, the BIOS checksum, and a copy of that struct. Loading checks its index fields before use. `tests/gba_state_coverage.py` checks that every other changeable variable is listed with the reason it isn't machine state.
 - **Timing:**
   - **One clock:** every bus access and internal cycle of the CPU, and every DMA access, takes its cycles when it happens, with the waitstates set in WAITCNT. A run of sequential cartridge accesses starts again after a data access, after DMA, and at each 128 KiB.

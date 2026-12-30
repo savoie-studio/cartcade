@@ -1,5 +1,5 @@
 /*
- * n64_core.c — the Nintendo 64 core for MULTI_EMU: the adapter between the
+ * n64_core.c — the Nintendo 64 core for Cartcade: the adapter between the
  * machine and the player's interface, and the main loop.
  */
 #include "n64.h"

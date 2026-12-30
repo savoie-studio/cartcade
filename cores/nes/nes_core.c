@@ -1,5 +1,5 @@
 /*
- * nes_core.c — the NES system core for MULTI_EMU.
+ * nes_core.c — the NES system core for Cartcade.
  *
  * Wraps the console (src/nes.c, compiled in this same translation unit so
  * its file-level state is reachable) in the shared core interface

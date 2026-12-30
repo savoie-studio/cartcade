@@ -50,7 +50,7 @@ function advance() {
 
 // snes_synthetic_rom.mjs is a script of its own, so it writes the file.
 function superNintendo() {
-  const dir = mkdtempSync(join(tmpdir(), 'multi-emu-snes-')), file = join(dir, 'rom.sfc');
+  const dir = mkdtempSync(join(tmpdir(), 'cartcade-snes-')), file = join(dir, 'rom.sfc');
   try {
     const r = spawnSync(process.execPath,
       [...process.execArgv, join(here, 'snes_synthetic_rom.mjs'), '--rom', file],

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>MULTI_EMU</title>
+<title>Cartcade</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="js/app.js"></script>
 <!-- file-notice: browsers won't run this version's modules from a file:// page,
@@ -12,7 +12,7 @@
 if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
   document.getElementById('placeholder').innerHTML =
     '<p><strong>This copy of the player can’t run when opened as a file.</strong></p>' +
-    '<p>Open <strong>dist/MULTI_EMU.html</strong> instead (it works straight from disk), ' +
+    '<p>Open <strong>dist/cartcade.html</strong> instead (it works straight from disk), ' +
     'or serve this folder: <code>python3 -m http.server 8642 --bind 127.0.0.1 ' +
     '--directory player</code> ' +
     'then visit http://localhost:8642.</p>';
@@ -25,7 +25,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
 <body>
 <!-- The buttons along the top. js/app.js does the work for every id here. -->
 <header>
-  <h1>MULTI_EMU</h1>
+  <h1>Cartcade</h1>
   <label class="button primary">Open…<input id="file" type="file" hidden></label>
   <button id="library-toggle" aria-pressed="false"
     title="Show the games in your library folders">Library</button>
@@ -638,7 +638,7 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         <button id="factory-reset" class="danger">Reset everything…</button>
       </div>
     </details>
-    <p class="hint">MULTI_EMU 1.0</p>
+    <p class="hint">Cartcade, newer than 1.0</p>
   </aside>
 </main>
 

@@ -280,7 +280,7 @@ const CHANGES = {
       (m, a, list, b) =>
     a + '    ' + [...list.matchAll(/X\(\w+\)/g)].map(x => x[0]).reverse().join(' ') + b)] } },
 };
-const temp = mkdtempSync(join(tmpdir(), 'multi-emu-altered-'));
+const temp = mkdtempSync(join(tmpdir(), 'cartcade-altered-'));
 try {
   const checked = await Promise.all(Object.entries(CHANGES)
     .map(async ([core, { files, words = [] }]) => {

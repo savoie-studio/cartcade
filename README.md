@@ -1,12 +1,14 @@
-# MULTI_EMU
+# Cartcade
 
 A browser-based, multi-system game emulator. See [PURPOSE.md](PURPOSE.md) for its goals and scope. It is MIT-licensed ([LICENSE](LICENSE)); [LICENSES.md](LICENSES.md) lists the third-party code it contains and their licences.
 
-MULTI_EMU is an independent project. It is not affiliated with, endorsed by or sponsored by Nintendo or any other company. Console and game names are trademarks of their owners and are used only to say what the emulator works with. No games or BIOS files are included.
+Cartcade is an independent project. It is not affiliated with, endorsed by or sponsored by Nintendo or any other company. Console and game names are trademarks of their owners and are used only to say what the emulator works with. No games or BIOS files are included.
 
-**Version 1.0.** It plays NES, Famicom Disk System, Game Boy, Game Boy Color, Super Game Boy, Game Boy Advance, Super Nintendo, Nintendo 64, Virtual Boy, Pokémon Mini and Game & Watch games. [CHANGELOG.md](CHANGELOG.md) says what's in it, and [docs/PASS_LISTS.md](docs/PASS_LISTS.md) is each system's list of tests and games that make it "done", with the known failures.
+**How it was made.** Claude, an AI by Anthropic, wrote the code, the tests and these documents. savoie-studio decided what it should be, chose what went in and what came out, and found many of its bugs by playing. It is a personal project: use it, change it and share it as you like, but no support is promised.
 
-- **NES:** the core of an earlier project, NES_EMU, with save states, more cartridge boards, closer timing and the Famicom Disk System. See [cores/nes/README.md](cores/nes/README.md).
+**What it plays.** This is newer than version 1.0, the last one with a number. It plays NES, Famicom Disk System, Game Boy, Game Boy Color, Super Game Boy, Game Boy Advance, Super Nintendo, Nintendo 64, Virtual Boy, Pokémon Mini and Game & Watch games. [CHANGELOG.md](CHANGELOG.md) says what's in it, and [docs/PASS_LISTS.md](docs/PASS_LISTS.md) is each system's list of tests and games that make it "done", with the known failures.
+
+- **NES:** the core of an earlier, unpublished project, NES_EMU, with save states, more cartridge boards, closer timing and the Famicom Disk System. See [cores/nes/README.md](cores/nes/README.md).
 - **Game Boy, Color and Super Game Boy:** written for this project. See [cores/gb/README.md](cores/gb/README.md).
 - **Game Boy Advance:** written for this project; runs with or without the user's own BIOS file. See [cores/gba/README.md](cores/gba/README.md).
 - **Super Nintendo:** written for this project, with the Super FX, SA-1, S-DD1, SPC7110, DSP-1, Cx4 and OBC1 chips and the cartridge clocks, and DSP-2 to 4, ST010, ST011 and ST018 with the user's own chip files. See [cores/snes/README.md](cores/snes/README.md).
@@ -21,7 +23,7 @@ A built-in **Test system** exercises every part of the player without a game.
 
 The player comes in two forms. Both are here already built; `./build.sh` makes them again after a change.
 
-- **`dist/MULTI_EMU.html`, single file.** Everything is inside it: the page, styles, code, the audio worklet and every built core. Copy it anywhere and open it by double-clicking. It needs no server and no other files.
+- **`dist/cartcade.html`, single file.** Everything is inside it: the page, styles, code, the audio worklet and every built core. Copy it anywhere and open it by double-clicking. It needs no server and no other files.
 - **`player/`, separated files.** The same player as editable source files plus `player/cores/*.wasm`. It must be served from `http://localhost`, because browsers block its modules and audio on `file://` pages. Opened as a file, it shows a note saying so and disables Open game.
 
 ```sh
@@ -60,8 +62,8 @@ Test system controls (keyboard defaults, all remappable):
 | `cores/test/` | The test system |
 | `player/` | The browser player: `index.html`, `style.css`, `js/` |
 | `player/cores/` | Built cores (`*.wasm`, produced by `build.sh`) |
-| `dist/MULTI_EMU.html` | The single-file player, produced by `build.sh` from `player/` |
-| `tools/build_single_player.mjs` | Packs `player/` and its cores into `dist/MULTI_EMU.html` |
+| `dist/cartcade.html` | The single-file player, produced by `build.sh` from `player/` |
+| `tools/build_single_player.mjs` | Packs `player/` and its cores into `dist/cartcade.html` |
 | `tools/write_core_manifest.mjs` | Writes `player/js/cores.js`: each built core's BIOS need, buttons, ports and channels, so the player needn't start every core on page load |
 | `tests/run_all.sh` | Builds every core and runs every test |
 | `tests/core_contract.mjs` | Contract test every core must pass |
@@ -100,7 +102,7 @@ Test system controls (keyboard defaults, all remappable):
 
 ## Build and test
 
-`./build.sh` compiles every core in `cores/` (other than `common`) to `player/cores/<name>.wasm`, then runs `tools/build_single_player.mjs` to pack `player/` and every built core into `dist/MULTI_EMU.html`. `player/` is the source to edit; the single file is rebuilt from it on every build.
+`./build.sh` compiles every core in `cores/` (other than `common`) to `player/cores/<name>.wasm`, then runs `tools/build_single_player.mjs` to pack `player/` and every built core into `dist/cartcade.html`. `player/` is the source to edit; the single file is rebuilt from it on every build.
 
 How the single file differs from the separated version:
 - **Code:** the JS modules are inlined, each in its own scope.

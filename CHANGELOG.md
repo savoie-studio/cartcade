@@ -2,6 +2,7 @@
 
 ## Next
 
+- A new name: Cartcade, which was MULTI_EMU. Saves, save states and settings in the browser stay where they were, and older backups can still be imported. The single file is now `dist/cartcade.html`.
 - Pick up where you left off: closing a game keeps the place it was at, as Last played in the list of save-state slots. With "Open games where you left off" on, under Save states, games open there by themselves. A newer save you imported or played elsewhere always wins.
 - Delete just what you want: Settings, System, Saved games lists what is stored for each game, and any save, save state, cheat list or time played can go by itself, or several games' at once.
 - Settings for one game: under Game, Only for this game, tick picture, sound, overclock and quicker controls, console, or buttons and accessories. What you change there while the game runs then stays with it, and other games keep the shared settings.
@@ -11,7 +12,7 @@
 - Screenshots (F6) and clips (F7), under Game, More and the big menu, saved as files and never kept in the browser. In Chrome and Edge a clip is written straight to the file you choose while you play; elsewhere it is downloaded when you stop. Clips have the sound even when the player is muted, and pause with the game.
 - Autofire, under Controls: ticked buttons are pressed again and again while held, at a speed you choose. Off until you tick one.
 - Turn off what you don't use: Settings, System, Systems and features has a switch for each system and for features such as the link cable, the Game Boy Printer or cheats. What is turned off disappears with its settings, games, saves and BIOS files, and is back when you turn it on again. The player asks first, says what else goes along, and deletes stored data only if you choose that.
-- Link cable: two Game Boy, Game Boy Color or Game Boy Advance games side by side, for trades, battles and two-player games. Choose the second game under Link cable; F9 changes which one you control, or a second controller plays it. Each game keeps its own save.
+- Link cable: two Game Boy, Game Boy Color or Game Boy Advance games side by side, for trades, battles and two-player games. Choose the second game under Link cable; F9 changes which one you control, or a second controller plays it. Each game keeps its own save, and you can import or export the second one's there.
 - Game Boy Printer: plug it in under Link cable and print from the game. Camera photos, Pokédex pages and calendars come out as paper you can save as PNG.
 - Pokémon Mini: all eleven games play, with sound, saves, the clock, rumble, save states and cheats. No BIOS file is needed. C is R, shaking the console is L, and the power button, which some games are ended with, is Select. The grays the games make by blinking are steady. Two consoles can't be connected by infrared.
 - Game & Watch: 56 units play, from Ball to Mario the Juggler, with sound, save states and cheats. With an artwork ZIP they show the printed background behind the black figures, their shadows, or the whole unit with its buttons moving. Games for two hands use both sides of the controller, and the Micro Vs. games take a second one.
@@ -41,7 +42,7 @@
 
 ## 1.0 (25 December 2026)
 
-The first public version.
+The first numbered version. The project was called MULTI_EMU then.
 
 **Plays** NES, Game Boy, Game Boy Color, Super Game Boy, Game Boy Advance and Super Nintendo games, and Nintendo 64 games on trial, from one page that works offline.
 

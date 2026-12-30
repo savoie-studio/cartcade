@@ -1,5 +1,5 @@
 /*
- * emu_core.h — the contract every MULTI_EMU system core implements.
+ * emu_core.h — the contract every Cartcade system core implements.
  *
  * Each core is plain, freestanding C (no libc, no browser APIs) compiled to
  * its own WebAssembly module. The player creates one fresh module instance

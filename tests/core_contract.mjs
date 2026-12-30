@@ -1,4 +1,4 @@
-// core_contract.mjs — checks that a core keeps the MULTI_EMU core contract.
+// core_contract.mjs — checks that a core keeps the Cartcade core contract.
 //
 // Usage: node tests/core_contract.mjs <core.wasm> [rom] [--bios <file>]
 //

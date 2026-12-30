@@ -1,5 +1,5 @@
 /*
- * gb_core.c — the Game Boy and Game Boy Color core for MULTI_EMU.
+ * gb_core.c — the Game Boy and Game Boy Color core for Cartcade.
  *
  * Original code. By default a game whose header marks it as Color-capable
  * runs on Color hardware, and every other game on the original monochrome

@@ -1,6 +1,6 @@
 // player_e2e.mjs — drives the player in a real browser and checks what a
 // user would see, using the Test system as the game. It runs against the
-// separated player (player/) or the single file (dist/MULTI_EMU.html).
+// separated player (player/) or the single file (dist/cartcade.html).
 //
 // It needs no packages: it starts Google Chrome (or Chromium) headless and
 // talks to it over the DevTools protocol with Node's own WebSocket. Without
@@ -79,7 +79,7 @@ function serve(dir) {
 // Returns send(method, params), which calls the DevTools protocol, and close().
 // Every start is muted, so no test is ever heard.
 async function launch(sound = '--autoplay-policy=no-user-gesture-required') {
-  const profile = mkdtempSync(join(tmpdir(), 'multi-emu-e2e-'));
+  const profile = mkdtempSync(join(tmpdir(), 'cartcade-e2e-'));
   const proc = spawn(chrome,
     ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', sound, '--mute-audio',
@@ -525,7 +525,7 @@ async function dropOn(send, id, paths) {
 // Made-up files a core accepts as a GBA BIOS (16 KiB, starting with a
 // branch), in a folder's subfolder beside files to leave out.
 async function dropChecks(send) {
-  const dir = mkdtempSync(join(tmpdir(), 'multi-emu-drop-'));
+  const dir = mkdtempSync(join(tmpdir(), 'cartcade-drop-'));
   const bios = new Uint8Array(16384); bios[3] = 0xEA;
   const folder = join(dir, 'My BIOS');
   mkdirSync(join(folder, 'gba'), { recursive: true });
@@ -1007,7 +1007,7 @@ async function dropChecks(send) {
 
 // What was kept from an earlier visit is tested when the page opens.
 async function reopenChecks(send) {
-  const dir = mkdtempSync(join(tmpdir(), 'multi-emu-lib-'));
+  const dir = mkdtempSync(join(tmpdir(), 'cartcade-lib-'));
   // an empty NES cartridge
   const rom = new Uint8Array(16 + 16384 + 8192); rom.set([0x4E, 0x45, 0x53, 0x1A, 1, 1]);
   mkdirSync(join(dir, 'Kept games')); writeFileSync(join(dir, 'Kept games', 'made up.nes'), rom);
@@ -1205,7 +1205,7 @@ async function backupChecks(send) {
     for (const b of new Uint8Array(await blob.arrayBuffer())) s += String.fromCharCode(b);
     sessionStorage.zip = btoa(s); sessionStorage.before = await dump();
     const n = JSON.parse(sessionStorage.before);
-    const good = /^multi-emu-backup-\\d{4}-\\d\\d-\\d\\d\\.zip$/.test(name) && n.saves.length &&
+    const good = /^cartcade-backup-\\d{4}-\\d\\d-\\d\\d\\.zip$/.test(name) && n.saves.length &&
       n.states.length &&
       n.cheats.length >= 5 && n.bios.length;
     if (!good) throw new Error(JSON.stringify({ name, status: $('status').textContent,
@@ -2242,7 +2242,7 @@ async function linkChecks(send) {
     want('still there', await states() === 1);
     document.querySelector('[data-feature=vb] button').click(); await sleep(400);
     await press('Export a copy');
-    want('exported ' + asked(), asked().includes('Exported as multi-emu-vb.zip') &&
+    want('exported ' + asked(), asked().includes('Exported as cartcade-vb.zip') &&
       await states() === 1);
     await press('Delete for good');
     want('deleted', await states() === 0 && $('vb-view').value === '0' &&
@@ -2253,7 +2253,7 @@ async function linkChecks(send) {
     want('back', box('vb').checked && !gone($('vb-view').closest('details')) && !stored() &&
       $('vb-view').value === '0');
     return true;`);
-  const dir = mkdtempSync(join(tmpdir(), 'multi-emu-games-')), folder = join(dir, 'Games');
+  const dir = mkdtempSync(join(tmpdir(), 'cartcade-games-')), folder = join(dir, 'Games');
   try {
     mkdirSync(folder);
     for (const [name, data] of [['Game Boy Camera (USA).gb', camera], ['Other.gb', camera],
@@ -2297,7 +2297,7 @@ const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockCheck
   captureChecks];
 async function checkBuild(target) {
   const dir = target === 'dist' ? join(root, 'dist') : join(root, 'player');
-  const page = target === 'dist' ? 'MULTI_EMU.html' : 'index.html';
+  const page = target === 'dist' ? 'cartcade.html' : 'index.html';
   if (!existsSync(join(dir, page)))
     return { text: `SKIP ${target}: ${page} not built (run ./build.sh)`, failed: 0 };
   const server = await serve(dir), url = `http://127.0.0.1:${server.address().port}/${page}`;

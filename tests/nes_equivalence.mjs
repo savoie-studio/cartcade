@@ -1,4 +1,4 @@
-// nes_equivalence.mjs — checks that the MULTI_EMU NES core behaves exactly
+// nes_equivalence.mjs — checks that the Cartcade NES core behaves exactly
 // like the NES_EMU core it was ported from.
 //
 // Not part of run_all.sh: version 1.0 changed the core's timing on purpose, so

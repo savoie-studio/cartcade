@@ -1,8 +1,8 @@
-# MULTI_EMU — Purpose
+# Cartcade — Purpose
 
 ## Summary
 
-MULTI_EMU is a multi-system game emulator. It runs in a browser, works offline, and plays NES, Famicom Disk System, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo, Nintendo 64, Virtual Boy, Pokémon Mini and Game & Watch games. Every system plugs into one shared player, so save states, in-game saves, controller mapping, and visual and audio filters work the same way everywhere. Each system has to pass a defined list of test programs and games. No games or BIOS files are included.
+Cartcade is a multi-system game emulator. It runs in a browser, works offline, and plays NES, Famicom Disk System, Game Boy, Game Boy Color, Game Boy Advance, Super Nintendo, Nintendo 64, Virtual Boy, Pokémon Mini and Game & Watch games. Every system plugs into one shared player, so save states, in-game saves, controller mapping, and visual and audio filters work the same way everywhere. Each system has to pass a defined list of test programs and games. No games or BIOS files are included.
 
 It continues the work begun in NES_EMU, an earlier, unpublished NES emulator written in C, compiled to WebAssembly and run in a browser player.
 

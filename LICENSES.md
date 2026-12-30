@@ -1,6 +1,6 @@
 # Licences
 
-MULTI_EMU is mostly code written for this project, under the MIT License ([LICENSE](LICENSE)), plus one short piece of someone else's. The single-file player, `dist/MULTI_EMU.html`, contains both, so `tools/build_single_player.mjs` puts the notices and licence texts at the top of that file, where they travel with every copy.
+Cartcade is mostly code written for this project, under the MIT License ([LICENSE](LICENSE)), plus one short piece of someone else's. The single-file player, `dist/cartcade.html`, contains both, so `tools/build_single_player.mjs` puts the notices and licence texts at the top of that file, where they travel with every copy.
 
 | Part | Where | Licence |
 |---|---|---|

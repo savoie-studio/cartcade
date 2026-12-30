@@ -1,6 +1,8 @@
 // storage.js — game saves and save states in IndexedDB, plus settings in
 // localStorage. Browsers can clear this data, so export matters.
 
+// The player was called MULTI_EMU at first. The names under which a browser
+// keeps its data stay, or everyone's saves would seem to be gone.
 const DB_NAME = 'multi-emu';
 const DB_VERSION = 5; // 2 added the 'bios' store, 3 'library', 4 'cheats', 5 'games'
 let dbPromise = null;

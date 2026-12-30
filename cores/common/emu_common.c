@@ -216,7 +216,7 @@ s32 emu_state_open(EmuStateReader *r, const u8 *buf, u32 len,
     u32 i, pos;
     r->buf = buf; r->len = len; r->core_version = 0;
     if (len < HEADER_SIZE || memcmp(buf, "MEMS", 4) != 0)
-        return emu_fail(EMU_ERR_STATE, "Not a MULTI_EMU save state.");
+        return emu_fail(EMU_ERR_STATE, "Not a Cartcade save state.");
     if (get32(buf + 4) != EMU_STATE_FORMAT)
         return emu_fail(EMU_ERR_STATE, "Unknown save-state format version.");
     for (i = 0; i < 8; i++) {

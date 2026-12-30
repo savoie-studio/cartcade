@@ -54,7 +54,7 @@ Nothing else in `src/` changed.
 
 From BUILD 6.23: mappers 0, 1, 2, 3, 4 (including MMC6), 5, 7, 9, 10, 11, 19, 24, 26, 64, 66, 69, 71, 76 and 85. The Namco 163 (19) also runs without cartridge RAM, for Final Lap. A plain iNES header can't say how much RAM an MMC5 board has, so all 64 KiB of it is saved.
 
-Added in MULTI_EMU, chosen by how many games need them:
+Added in Cartcade, chosen by how many games need them:
 
 | Board | iNES / NES 2.0 | Notes |
 |---|---|---|

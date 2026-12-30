@@ -1,5 +1,5 @@
 /*
- * gba_core.c — the Game Boy Advance core for MULTI_EMU.
+ * gba_core.c — the Game Boy Advance core for Cartcade.
  *
  * Original code. With no BIOS file the core starts the game directly, in
  * the state the BIOS leaves, and runs BIOS calls itself (gba_bios.c). With

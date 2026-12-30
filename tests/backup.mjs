@@ -70,7 +70,7 @@ const empty = await readBackup(new Uint8Array(await (await writeBackup({ saves: 
 assert.deepEqual([empty.saves, empty.bios], [[], []]);
 
 // Another program reads it, with names that say what each file is.
-const dir = mkdtempSync(join(tmpdir(), 'multi-emu-backup-'));
+const dir = mkdtempSync(join(tmpdir(), 'cartcade-backup-'));
 try {
   writeFileSync(join(dir, 'b.zip'), zip);
   const r = spawnSync('python3', ['-I', '-c',
@@ -105,11 +105,14 @@ const made = async (index, files = []) =>
   bytes: new TextEncoder().encode(typeof index === 'string' ? index : JSON.stringify(index)) },
     ...files]))
   .arrayBuffer());
-const base = { app: 'MULTI_EMU', format: 1, saves: [], states: [], cheats: [], bios: [] };
+const base = { app: 'Cartcade', format: 1, saves: [], states: [], cheats: [], bios: [] };
 await refused(new Uint8Array(await (await writeZip([{ name: 'game.gb', bytes: noise }]))
   .arrayBuffer()),
   /isn't a backup from this player/);
 await refused(await made('{'), /another program/);
+await refused(await made({ ...base, app: 'Other' }), /another program/);
+// One from when the player was called MULTI_EMU still opens.
+await readBackup(await made({ ...base, app: 'MULTI_EMU' }));
 await refused(await made({ ...base, format: 2 }), /newer version/);
 await refused(await made({ ...base, saves: undefined }), /damaged/);
 await refused(await made({ ...base, saves: [{ key: key('gb', 1), file: 'saves/x.sav' }] }),

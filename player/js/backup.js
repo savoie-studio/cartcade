@@ -98,7 +98,7 @@ export async function writeBackup(data, settings) {
   };
   const place = slot => (slot === '0' ? 'last played' : `slot ${slot}`);
   const index = {
-    app: 'MULTI_EMU', format: FORMAT, created: Date.now(), settings,
+    app: 'Cartcade', format: FORMAT, created: Date.now(), settings,
     saves: data.saves.map(([key, { bytes, ...rest }]) =>
         ({ key, ...rest, file: add('saves', nameOf(key), '.sav', bytes, rest.updated) })),
     states: data.states.map(([key, { bytes, ...rest }]) => {
@@ -144,7 +144,9 @@ export async function readBackup(zip) {
   let index;
   try { index = JSON.parse(new TextDecoder().decode(await file('backup.json'))); }
   catch { /* reported below */ }
-  if (index?.app !== 'MULTI_EMU') throw wrong('its backup.json is damaged or from another program');
+  // MULTI_EMU was the player's first name.
+  if (!['Cartcade', 'MULTI_EMU'].includes(index?.app))
+    throw wrong('its backup.json is damaged or from another program');
   if (!(index.format <= FORMAT)) throw wrong('it was made by a newer version of this player');
   // Parts of backup.json, checked to be what they should be.
   const list = name => {

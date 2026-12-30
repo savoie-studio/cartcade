@@ -1,5 +1,5 @@
 /*
- * pm_core.c — the Pokémon Mini core for MULTI_EMU.
+ * pm_core.c — the Pokémon Mini core for Cartcade.
  *
  * Original code, written from the hardware documentation of
  * pokemon-mini.net. The console's BIOS is optional: pm_bios.c stands in for

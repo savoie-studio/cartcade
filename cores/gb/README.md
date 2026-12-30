@@ -1,6 +1,6 @@
 # Game Boy / Game Boy Color core
 
-Written from scratch for MULTI_EMU. It's freestanding C with no C library, built to `player/cores/gb.wasm`.
+Written from scratch for Cartcade. It's freestanding C with no C library, built to `player/cores/gb.wasm`.
 
 ## What it runs
 
@@ -14,7 +14,7 @@ Written from scratch for MULTI_EMU. It's freestanding C with no C library, built
 
 ## Design
 
-- **Files:** `gb_cpu.c` (SM83 processor), `gb_bus.c` (memory map, timer, DMA, serial, MBC1 to MBC5, HDMA), `gb_chips.c` (the other cartridge chips), `gb_sgb.c` (Super Game Boy), `gb_link.c` (the link cable), `gb_ppu.c` (graphics), `gb_apu.c` (sound), `gb_core.c` (the MULTI_EMU interface).
+- **Files:** `gb_cpu.c` (SM83 processor), `gb_bus.c` (memory map, timer, DMA, serial, MBC1 to MBC5, HDMA), `gb_chips.c` (the other cartridge chips), `gb_sgb.c` (Super Game Boy), `gb_link.c` (the link cable), `gb_ppu.c` (graphics), `gb_apu.c` (sound), `gb_core.c` (the Cartcade interface).
 - **One struct holds the whole machine.** All machine state is in `GB g` (`gb.h`), which contains no pointers. A save state is a ROM hash plus a copy of that struct, and loading checks its index fields before use. `tests/gb_state_coverage.py` checks that every other changeable variable is listed with the reason it isn't machine state.
 - **Timing is per M-cycle.** Every memory access takes one M-cycle. The timer, DMA and serial port advance first, then the graphics, sound and clock chip advance 4 dots (2 in double speed). Reads of graphics registers, VRAM and OAM see the graphics state from before that cycle's dots. In most M-cycles nothing happens but counting; `count_quiet` in `gb_bus.c` works out how many of those come next, and they are counted together, when something happens or asks (`time_settle`). The sound runs only when its registers are used or a frame ends (`apu_sync`).
 - **The link cable** joins two instances of this core (see [docs/CORE_INTERFACE.md](../../docs/CORE_INTERFACE.md)). The bits of a byte are timed one by one, but the two bytes change places whole, when the last bit is due. A console that isn't listening answers 0, and one that sends by its own clock at the same moment answers $FF, as in SameBoy; Pan Docs doesn't say, and it hasn't been checked on a console. In Pokémon Red and Blue, pressing A in the very same frame on both makes both send by their own clock, and they miss each other; any gap works.

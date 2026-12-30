@@ -1,5 +1,5 @@
 /*
- * n64.h — the Nintendo 64 core for MULTI_EMU: shared definitions.
+ * n64.h — the Nintendo 64 core for Cartcade: shared definitions.
  *
  * Original code, written from public descriptions of the hardware.
  *

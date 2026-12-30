@@ -122,5 +122,5 @@ done
 node tools/write_core_manifest.mjs
 
 # The single-file player: player/ (separated files) packed with every built
-# core into dist/MULTI_EMU.html, which opens straight from disk.
+# core into dist/cartcade.html, which opens straight from disk.
 node tools/build_single_player.mjs

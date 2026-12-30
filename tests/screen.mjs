@@ -246,7 +246,7 @@ try {
 catch (e) { answer = [['the page: ' + (e.stack ?? e), false]]; }
 fetch('/done', { method: 'POST', body: JSON.stringify(answer) });
 </script>`;
-const profile = mkdtempSync(join(tmpdir(), 'multi-emu-screen-'));
+const profile = mkdtempSync(join(tmpdir(), 'cartcade-screen-'));
 let browser, timer;
 const answer = await new Promise(done => {
   const server = createServer((req, res) => {

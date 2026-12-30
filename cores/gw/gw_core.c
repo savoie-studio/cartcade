@@ -1,5 +1,5 @@
 /*
- * gw_core.c — the Game & Watch core for MULTI_EMU: which game has which chip
+ * gw_core.c — the Game & Watch core for Cartcade: which game has which chip
  * and buttons, and the interface every core has.
  *
  * A game file here is the chip's program, followed by its tune memory where

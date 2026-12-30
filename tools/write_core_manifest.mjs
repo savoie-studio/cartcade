@@ -3,7 +3,7 @@
 // BIOS, its buttons and ports), so the page doesn't have to start every
 // core to find out. build.sh runs it after building the cores.
 //
-// Usage (from MULTI_EMU): node tools/write_core_manifest.mjs
+// Usage (from Cartcade): node tools/write_core_manifest.mjs
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

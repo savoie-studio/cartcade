@@ -1,5 +1,5 @@
 /*
- * vb_core.c — the Virtual Boy core for MULTI_EMU.
+ * vb_core.c — the Virtual Boy core for Cartcade.
  *
  * Original code, written from Guy Perfect's "Virtual Boy - Sacred Tech
  * Scroll", a public description of the hardware. The console has no BIOS.

@@ -2283,7 +2283,7 @@ $('backup-export').onclick = async ev => {
     const zip = await writeBackup(data, shared());
     const d = new Date(), two = n => String(n).padStart(2, '0');
     const day = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-    download(zip, `multi-emu-backup-${day}.zip`);
+    download(zip, `cartcade-backup-${day}.zip`);
     status(`Backup made (${(zip.size / 1048576).toFixed(1)} MB): ${contents(data)}, and your ` +
       `settings.`, 'ok');
   } catch (err) { fail(err); }
@@ -3725,7 +3725,7 @@ async function setTvView(on) {
 }
 $('tv-view').onclick = () => setTvView(true);
 
-function menuTitle() { return session ? splitName(session.name).title : 'MULTI_EMU'; }
+function menuTitle() { return session ? splitName(session.name).title : 'Cartcade'; }
 
 // The value `by` places on from this one in a <select>, going around.
 function otherChoice(select, by) {
@@ -4077,8 +4077,8 @@ async function confirmDelete(id, data) {
     try {
       // Read again in full: `data` may hold packed states.
       const now = dataOf(id, await everything.read());
-      download(await writeBackup(now, null), `multi-emu-${id}.zip`);
-      $('ask-note').textContent = `Exported as multi-emu-${id}.zip. Check that it is in your ` +
+      download(await writeBackup(now, null), `cartcade-${id}.zip`);
+      $('ask-note').textContent = `Exported as cartcade-${id}.zip. Check that it is in your ` +
         'downloads before you delete anything. Import backup puts it back.';
     } catch (err) { $('ask-note').textContent = `It couldn't be exported: ${err.message}`; }
   };

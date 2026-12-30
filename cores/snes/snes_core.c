@@ -1,5 +1,5 @@
 /*
- * snes_core.c — the Super Nintendo core for MULTI_EMU.
+ * snes_core.c — the Super Nintendo core for Cartcade.
  *
  * Original code. Reads the cartridge header to find the memory map, the
  * battery RAM size and the region, then runs the console a frame at a time.

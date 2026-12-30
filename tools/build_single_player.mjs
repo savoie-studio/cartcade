@@ -1,9 +1,9 @@
 // build_single_player.mjs: packs the separated player (player/) into one
-// self-contained HTML file, dist/MULTI_EMU.html. The CSS, every JS module,
+// self-contained HTML file, dist/cartcade.html. The CSS, every JS module,
 // the audio worklet and every built core (base64) go inside it, so it needs
 // no server and no other files. player/ stays the editable, separated version.
 //
-// Usage (from MULTI_EMU): node tools/build_single_player.mjs [output.html]
+// Usage (from Cartcade): node tools/build_single_player.mjs [output.html]
 // build.sh runs it after building the cores.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const player = join(root, 'player');
-const out = resolve(process.argv[2] || join(root, 'dist', 'MULTI_EMU.html'));
+const out = resolve(process.argv[2] || join(root, 'dist', 'cartcade.html'));
 const read = p => readFileSync(join(player, p), 'utf8');
 
 // Modules in dependency order (each only imports from earlier ones).
@@ -176,11 +176,11 @@ html = html.replace(link, () => `<style>\n${css}\n</style>`)
 // Licence notices travel with the file (see LICENSES.md): the project's own
 // MIT licence, and the N64 core's lock-out chip answer (BSD).
 const notices = [
-  'MULTI_EMU single-file player, MIT License (text below). It also contains third-party code:',
+  'Cartcade single-file player, MIT License (text below). It also contains third-party code:',
   '- The answer to the Nintendo 64 6105 lock-out chip, by X-Scale, BSD 2-clause License; ' +
     'changed: rewritten to work in place.',
   'The licence texts follow.',
-  '', '==== MULTI_EMU: MIT License ====', readFileSync(join(root, 'LICENSE'), 'utf8').trim(),
+  '', '==== Cartcade: MIT License ====', readFileSync(join(root, 'LICENSE'), 'utf8').trim(),
   '', '==== 6105 lock-out chip: BSD 2-clause License ====',
   readFileSync(join(root, 'cores/n64/LICENSE-cic-6105.txt'), 'utf8').trim(),
 ].join('\n');
