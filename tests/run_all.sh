@@ -136,6 +136,10 @@ nes_programs() {
   node tests/nes_eeprom.mjs player/cores/nes.wasm | tail -1
 
   echo
+  echo "== NES: cartridges that hold several games, and the Namco 163's loudness"
+  node tests/nes_boards.mjs player/cores/nes.wasm
+
+  echo
   echo "== NES: timing"
   node tests/nes_timing.mjs
   echo
@@ -220,6 +224,7 @@ super_nintendo() {
   echo
   echo "== Super Nintendo: test cartridge and core contract"
   node tests/snes_synthetic_rom.mjs
+  node tests/snes_boards.mjs player/cores/snes.wasm
   node tests/snes_timing.mjs
   node tests/snes_draw.mjs
   node tests/overclock_rules.mjs

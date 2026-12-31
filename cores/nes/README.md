@@ -52,7 +52,7 @@ Nothing else in `src/` changed.
 
 ## Supported cartridges
 
-From BUILD 6.23: mappers 0, 1, 2, 3, 4 (including MMC6), 5, 7, 9, 10, 11, 19, 24, 26, 64, 66, 69, 71, 76 and 85. The Namco 163 (19) also runs without cartridge RAM, for Final Lap. A plain iNES header can't say how much RAM an MMC5 board has, so all 64 KiB of it is saved.
+From BUILD 6.23: mappers 0, 1, 2, 3, 4 (including MMC6), 5, 7, 9, 10, 11, 19, 24, 26, 64, 66, 69, 71, 76 and 85. The Namco 163 (19) also runs without cartridge RAM, for Final Lap. NES 2.0 submappers 3 to 5 say how loud its sound is. A plain iNES header can't say how much RAM an MMC5 board has, so all 64 KiB of it is saved.
 
 Added in Cartcade, chosen by how many games need them:
 
@@ -88,6 +88,9 @@ Added in Cartcade, chosen by how many games need them:
 | Waixing VRC4e clone | 253 | Two 8 KiB PRG banks at $8000/$A000, 9-bit 1 KiB CHR banks on A2/A3, mirroring at $9000, and the VRC IRQ. CHR registers holding 4 or 5 select 2 KiB of CHR RAM unless locked ($88 written to the first CHR register; $C8 unlocks). 8 KiB battery PRG RAM. |
 | PAL-ZZ (Super Mario Bros. + Tetris + Nintendo World Cup) | 37 | MMC3 with a register at $6000–$7FFF, written as on 47. Bit 2 picks a 128 KiB half of PRG and CHR; within it, PRG is held to the first 64 KiB, or the second when bits 0 and 1 are both set, except that with bit 2 alone the MMC3 picks. Reset clears it, back to the menu. No PRG RAM. |
 | NES-QJ (Super Spike V'Ball + Nintendo World Cup) | 47 | MMC3 with a register at $6000–$7FFF (written only while $A001 enables writes) choosing one of two 128 KiB PRG + 128 KiB CHR blocks. No PRG RAM. |
+| SFC-02B (Thunderbolt Fighting Plane) | 115 | MMC3 with registers at $6000–$7FFF (mask $E003): $6000 picks a 256 KiB half of PRG, or takes over the PRG banks, 16 or 32 KiB at a time; $6001 bit 0 picks a 256 KiB half of CHR. $6002 reads the board's solder pads, taken as open. No PRG RAM. |
+| SMD133 (Exploding Fist, River City Basketball) | 268, submapper 0 | An MMC3A clone with six registers at $6000–$6FFF that replace the upper address lines of its banks, or its smaller PRG and CHR banks too. PRG up to 2 MiB, CHR ROM up to 1 MiB or CHR RAM up to 256 KiB. The registers' rarer modes and other submappers aren't supported. No PRG RAM. |
+| SMD172B (Hammerin' Harry 2) | 446, submapper 3 | A board that copies others: registers at $5000–$5006 choose the board, its part of PRG and of up to 256 KiB of CHR RAM, and whether that can be written. UNROM and the Irem H3001 (with its CPU-cycle interrupt) are copied; the rest aren't. CHR RAM over 64 KiB has a buffer and a save-state chunk (`CHRM`) of its own. No PRG RAM. |
 | VRC2, VRC4 (Konami) | 23, 25, submappers 0–3 | Two 8 KiB PRG banks and eight 1 KiB CHR banks, each CHR number written in two halves; mirroring; on the VRC4 also PRG swapping, 2 KiB of WRAM turned on at $9002, and the VRC interrupt. The boards differ in which address lines reach the chip's two register pins: the submapper names it, and a header without one gets both of the mapper's wirings. The VRC2 has a one-bit memory at $6000 that some games check. |
 | Sunsoft-3 | 67 | Four 2 KiB CHR banks, a 16 KiB PRG bank with the last fixed, mirroring, and a 16-bit counter that counts CPU cycles down, raises an IRQ after 0 and stops. |
 | VRC1 (Konami) | 75 | Three 8 KiB PRG banks, two 4 KiB CHR banks whose top bits are at $9000 with the mirroring. |
@@ -132,7 +135,7 @@ NES 2.0 boards not added: mapper 408 (*Konami Collector's Series: Arcade Advance
 
 ## Boards left out
 
-Few licensed games, or none, use mappers 28, 29, 30, 91, 111, 142, 157, 163, 224, 268, 290, 399 and 534, the 24C02 save chip (mapper 16 with save memory), or a file with a trainer. They are refused with a message.
+Few licensed games, or none, use mappers 28, 29, 30, 91, 111, 142, 157, 163, 224, 290, 399 and 534, the 24C02 save chip (mapper 16 with save memory), or a file with a trainer. They are refused with a message.
 
 The synthetic cartridges (`tests/nes_synthetic_roms.mjs`) are original test programs. They exercise each board's bank switching, interrupts, expansion sound and battery memory, but they test that the port behaves the same and that states are complete, not that the emulation is accurate. The checks with real games use files from outside the project.
 

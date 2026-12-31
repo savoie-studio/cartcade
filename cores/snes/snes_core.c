@@ -333,14 +333,15 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     cart_sa1 = (type >> 4) == 3 && (type & 0x0F) >= 3 && best == 0;
     /* The DSP types ($03-$05) on LoROM or HiROM boards. DSP-2, 3 and 4
      * carts give the same type as the DSP-1; they are told apart by name
-     * (Pilotwings has the first DSP-1, the other DSP-1 games the DSP-1B). */
+     * (Pilotwings has the first DSP-1, the other DSP-1 games the DSP-1B).
+     * SD Gundam GX's name is in half-width katakana. */
     dsp_chip = NEC_CHIPS;
     /* the ST011's game is smaller */
     st01x = type == 0xF6 && best == 0 ? (rom_data[b + 0x17] >= 10 ? 5 : 6) : 0;
     if (st01x || ((type >> 4) == 0 && (type & 0x0F) >= 3 && (type & 0x0F) <= 5 && best < 2)) {
         u32 want = st01x ? st01x
             : title_is(b, "DUNGEON MASTER")                                           ? 2
-            : title_is(b, "SD GUNDAM GX")                                             ? 3
+            : title_is(b, "SD\xB6\xDE\xDD\xC0\xDE\xD1GX")                               ? 3
             : title_is(b, "TOP GEAR 3000") || title_is(b, "THE PLANETS CHAMP TG3000") ? 4
             : title_is(b, "PILOTWINGS")                                               ? 0
             : 1;

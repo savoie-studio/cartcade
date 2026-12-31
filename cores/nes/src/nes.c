@@ -48,7 +48,8 @@ static u8 mirror_mode, chr_bank, is_chr_ram, bus_conflict;
 static u8 mapper71_mirror_decode;
 /* Boards added to NES_EMU's. mmc3_variant: 0 plain MMC3, 3 = MC-ACC
    (NES 2.0 mapper 4 submapper 3), 12 = SL-5020B, 37 = PAL-ZZ, 47 = NES-QJ,
-   118 = TxSROM, 119 = TQROM (all run as mapper 4).
+   115 = SFC-02B, 118 = TxSROM, 119 = TQROM, 268 = SMD133 (all run as
+   mapper 4).
    mmc1_serom: NES 2.0 MMC1 submapper 5, 32 KiB unbanked PRG.
    mapper34_nina: mapper 34 NINA-001 rather than BNROM.
    chr_ram_1k: CHR RAM size in KiB (8 unless the board has more). */
@@ -106,6 +107,12 @@ static u8 m253_prg[2], m253_vlock;
 /* 47 (NES-QJ) and 37 (PAL-ZZ): MMC3 with a register at $6000 that picks the
  * game's block of the ROMs. */
 static u8 m47_block;
+/* Boards that hold several games, or one put on such a board: the registers
+ * that pick the game's part of the ROMs. 115 has two of them at $6000, 268 six
+ * at $6000, and 446 (which copies other boards; here the Irem H3001) seven at
+ * $5000. The H3001 keeps its PRG banks in m253_prg, CHR banks in vrc4_chr,
+ * bit 7 of $9000 in vrc4_ctrl and its down counter in fcg_counter. */
+static u8 outer_regs[7];
 #define M12_LANG 0 /* 0 = English, 1 = Chinese (real carts are wired to Chinese) */
 static u16 fcg_counter, fcg_latch;
 /* AVE D1012 (234): registers at $FF80 and $FFE8, set by reads as well as
@@ -155,6 +162,9 @@ static u8 n163_irq_enable, n163_audio_cycle, n163_audio_channel;
 static u16 n163_irq_counter;
 static s32 n163_audio_sample;
 #define N163_CHIP (&n163_save[0x2000])
+/* How loud the N163 is beside the console's own sound, which a resistor on the
+ * board sets: about 12, 16.5 or 19 dB more (NES 2.0 submappers 3 to 5). */
+static float n163_level = 0.0025f;
 /* RAMBO-1 has distinct IRQ counter and three PRG/eight CHR windows. */
 static u8 rambo_regs[16], rambo_mode, rambo_prescaler, rambo_delay, rambo_low;
 static u8 fme_regs[16], fme_select, mapper_irq;
@@ -212,6 +222,9 @@ static u8 mmc5_ram[0x10000];
 static u8 mmc5_ram_config;
 static u32 mmc5_save_size;
 static u8 chr_ram[0x10000];
+/* The CHR RAM in use: chr_ram, or for a board with more a buffer of its own
+ * (nes_core.c makes it). */
+static u8 *chr_mem = chr_ram;
 static u8 vram[0x1000];
 static u8 palette_ram[0x20];
 static u8 oam[0x100];
@@ -928,7 +941,7 @@ static float sound_mix(void) {
     float m5pulse = m5 ? 95.88f / (8128.0f / (float)m5 + 100.0f) : 0.0f;
     float ev = chan_vol[5];
     return (pulse + tnd + (float)vrc6_audio_output() * 0.0045f * ev
-               + (float)n163_audio_sample * 0.0025f * ev
+               + (float)n163_audio_sample * n163_level * ev
                + (mapper_id == 85 ? (float)vrc7_audio_sample * 0.000018f * ev : 0.0f) + s5b_out * ev
                + (mapper_id == 20 ? fds_level * ev : 0.0f)
                - m5pulse * ev - (mapper_id == 5 ? (float)mmc5_pcm_level * 0.0004f * ev : 0.0f))
@@ -1273,7 +1286,9 @@ static void ppu_vram_write(u16 addr, u8 val) {
             if (bank >= 0xe0 && !disable) vram[((bank & 1) << 10) | (addr & 0x3ff)] = val;
         } else if (is_chr_ram) {
             u32 o = chr_offset(addr);
-            if (!chr_off && !(mapper_id == 168 && rc168_protect && o >= 0x8000)) chr_ram[o] = val;
+            if (!chr_off && !(mapper_id == 168 && rc168_protect && o >= 0x8000)
+                && !(mapper_id == 446 && (outer_regs[5] & 4)))
+                chr_mem[o] = val;
         } else if (mmc3_variant == 119 || mapper_id == 253) {
             u32 o = chr_offset(addr);
             if (o & 0x80000000u) chr_ram[o & 0x1fff] = val;
@@ -1460,9 +1475,10 @@ static void mmc3_manual_addr(u16 addr) {
             mmc3_reload = 0;
         } else
             mmc3_counter--;
-        /* MMC3A (SL-5020B) and MMC6: a counter reloaded with 0 by itself
-         * doesn't fire. */
-        if (!mmc3_counter && mmc3_enabled && ((mmc3_variant != 12 && !mmc6_mode) || was || forced))
+        /* MMC3A (SL-5020B, SMD133) and MMC6: a counter reloaded with 0 by
+         * itself doesn't fire. */
+        if (!mmc3_counter && mmc3_enabled
+            && ((mmc3_variant != 12 && mmc3_variant != 268 && !mmc6_mode) || was || forced))
             mapper_irq = 1;
     }
     mmc3_a12 = high;
@@ -1615,6 +1631,36 @@ static void increment_y(void) {
     }
     v = (u16)((v & 0x8C1F) | (line & 0xF8) << 2 | (line & 7) << 12);
 }
+/* The SMD133 (268): its registers replace address lines of the MMC3's banks,
+ * for 8 KiB of PRG and 1 KiB of CHR. $6000: bits 0-2 PRG A17-A19, bit 3 CHR
+ * A17, bits 4-5 PRG A23-A24 and, with CHR ROM, CHR A18-A19; bit 6 takes PRG
+ * A17 from here and bit 7 CHR A17. $6001: bits 2-4 PRG A21, A22 and A20; bit 7
+ * takes PRG A18 from here, and bits 5 and 6 leave A20 and A19 to the MMC3.
+ * $6003 bit 4 leaves the smaller banks to the registers too: $6002 for CHR,
+ * $6003 bits 1-3 for PRG A14-A16, 32 KiB at once with $6001 bit 1. */
+static u32 m268_chr(u32 bank, u32 slot) {
+    u8 low = outer_regs[2] & 15 & ~((outer_regs[2] >> 3) & 14);
+    if (outer_regs[3] & 0x10) bank = (bank & 0x80) | (u32)low << 3 | slot;
+    if (outer_regs[0] & 0x80) bank = (bank & 0x7f) | (u32)(outer_regs[0] & 8) << 4;
+    return bank | (is_chr_ram ? 0 : (u32)(outer_regs[0] & 0x30) << 4);
+}
+static u32 m268_prg(u32 bank, u32 slot) {
+    u8 r0 = outer_regs[0], r1 = outer_regs[1];
+    u32 mmc3 = 0x0f | (r0 & 0x40 ? 0 : 0x10) | (r1 & 0x80 ? 0 : 0x20) | (r1 & 0x40)
+        | (u32)(r1 & 0x20) << 2;
+    u32 own = (u32)(r0 & 7) << 4 | (u32)(r1 & 0x10) << 3 | (u32)(r1 & 4) << 6
+        | (u32)(r1 & 8) << 6 | (u32)(r0 & 0x30) << 6;
+    if (outer_regs[3] & 0x10) {
+        u32 small = outer_regs[3] & 14;
+        small = r1 & 2 ? (small & 12) | slot : small | (slot & 1);
+        bank = (bank & ~15u) | small;
+    }
+    return (bank & mmc3) | (own & ~mmc3);
+}
+/* Whether 446 is set to copy the H3001. Until then it is a UNROM, for the
+ * program that starts the game. */
+static u8 m446_h3001(void) { return (outer_regs[0] & 31) == 1; }
+
 /* Where a pattern-table address is in the CHR chip, each board with its own
  * banks. Bit 31 set means the CHR RAM that some boards have beside the ROM. */
 static u32 chr_offset(u16 addr) {
@@ -1641,6 +1687,14 @@ static u32 chr_offset(u16 addr) {
             bank = (bank & 127) | ((u32)(m47_block >> 2) << 7);
         else if (mmc3_variant == 12)
             bank |= (u32)((m12_outer >> ((addr & 0x1000) ? 4 : 0)) & 1) << 8;
+        else if (mmc3_variant == 115)
+            bank |= (u32)(outer_regs[1] & 1) << 8;
+        else if (mmc3_variant == 268)
+            bank = m268_chr(bank, slot);
+    } else if (mapper_id == 446) {
+        static const u8 inner[4] = { 0xff, 0xff, 0x7f, 0x1f };
+        bank = m446_h3001() ? vrc4_chr[slot] : slot;
+        bank = (bank & inner[(outer_regs[4] >> 4) & 3]) | (u32)(outer_regs[6] & 31) << 3;
     } else if (mapper_id == 529 || mapper_id == 23 || mapper_id == 25) { /* T-230, VRC2, VRC4 */
         bank = vrc4_chr[slot];
     } else if (mapper_id == 18 || mapper_id == 210) { /* Jaleco SS88006, Namco 175 and 340 */
@@ -1718,7 +1772,7 @@ static u8 chr_read(u16 addr) {
     }
     if (chr_off) return (u8)addr; /* nothing answers: the address's low byte stays on the lines */
     u32 o = chr_offset(addr);
-    u8 result = is_chr_ram ? chr_ram[o] : (o & 0x80000000u) ? chr_ram[o & 0x1fff] : chr_rom[o];
+    u8 result = is_chr_ram ? chr_mem[o] : (o & 0x80000000u) ? chr_ram[o & 0x1fff] : chr_rom[o];
     /* protected battery RAM: open bus */
     if (mapper_id == 168 && rc168_protect && o >= 0x8000) result = 0;
     /* Latch changes after the triggering byte, affecting subsequent reads. */
@@ -1949,7 +2003,7 @@ static u8 chr_peek_render(u16 addr) {
     if (chr_off) return (u8)addr;
     u32 o = chr_offset(addr);
     if (mapper_id == 168 && rc168_protect && o >= 0x8000) return 0;
-    return is_chr_ram ? chr_ram[o] : (o & 0x80000000u) ? chr_ram[o & 0x1fff] : chr_rom[o];
+    return is_chr_ram ? chr_mem[o] : (o & 0x80000000u) ? chr_ram[o & 0x1fff] : chr_rom[o];
 }
 /* Sprite 0 hits where a pixel of it meets one of the background's. The pictures
  * are drawn by the line, so this looks at the one dot for itself. */
@@ -2268,14 +2322,15 @@ static u32 prg_offset(u16 addr) {
         bank = outer + (bank % inner_count);
         offset = (bank % prg_banks) * 0x4000 + (addr & 0x3fff);
     } else if (mapper_id == 4) { /* MMC3 and its kin */
+        u32 last = mmc3_variant == 268 ? 0xff : n8 - 1; /* 268's outer banks set the size */
         if (slot == 3)
-            bank = n8 - 1;
+            bank = last;
         else if (slot == 1)
             bank = mmc3_regs[7];
         else if ((slot == 0) == !(mmc3_select & 0x40))
             bank = mmc3_regs[6];
         else
-            bank = n8 - 2;
+            bank = last - 1;
         if (mmc3_variant == 47) bank = (bank & 15) | ((u32)m47_block << 4);
         if (mmc3_variant == 37) {
             /* Bit 2 picks 128 KiB. Its upper half shows when bits 0 and 1 are
@@ -2284,6 +2339,25 @@ static u32 prg_offset(u16 addr) {
             if ((m47_block & 3) == 3 || (half && (bank & 8))) half |= 1;
             bank = (bank & 7) | half << 3;
         }
+        if (mmc3_variant == 115) {
+            /* Bit 7 of $6000 takes the banks from here: 32 KiB with bit 5,
+             * else 16 KiB twice. Bit 6 is PRG A18. */
+            u32 own = (u32)(outer_regs[0] & 15) << 1;
+            if (outer_regs[0] & 0x80)
+                bank = outer_regs[0] & 0x20 ? (own & 0x1c) | slot : own | (slot & 1);
+            bank = (bank & 31) | (u32)(outer_regs[0] & 0x40) >> 1;
+        }
+        if (mmc3_variant == 268) bank = m268_prg(bank, slot);
+        offset = (bank % n8) * 0x2000 + (addr & 0x1fff);
+    } else if (mapper_id == 446) {
+        if (!m446_h3001())
+            bank = slot < 2 ? prg_bank * 2u + slot : 0xfc + slot;
+        else if (slot & 1)
+            bank = slot == 1 ? m253_prg[1] : 0xff;
+        else                           /* $9000 bit 7 swaps these two */
+            bank = (slot == 0) == !(vrc4_ctrl & 0x80) ? m253_prg[0] : 0xfe;
+        /* $5003's set bits keep the copied board's out */
+        bank = (bank & (u8)~outer_regs[3]) | outer_regs[1] | (u32)outer_regs[2] << 8;
         offset = (bank % n8) * 0x2000 + (addr & 0x1fff);
     } else if (mapper_id == 156) { /* Daou */
         bank = addr < 0xc000 ? m156_prg : prg_banks - 1;
@@ -2624,6 +2698,27 @@ static void vrc24_write(u16 addr, u8 val) {
     } else if (!(reg == 0xf000 && vrc2)) { /* the VRC2 has no interrupt */
         if (vrc2 && (sub & 1)) val &= 15;
         vrc4_write((u16)(reg | sub << 2), val);
+    }
+}
+/* The Irem H3001's registers, as 446 copies it. Its interrupt comes when the
+ * counter, one down each CPU cycle, gets to 0, where it stops. */
+static void h3001_write(u16 addr, u8 val) {
+    u16 reg = addr & 0xf007;
+    if (reg >= 0xb000 && reg <= 0xb007) {
+        if (vrc4_chr[reg & 7] != val) raster_flush_prefix();
+        vrc4_chr[reg & 7] = val;
+        return;
+    }
+    if (reg >= 0x9003 && reg <= 0x9004) mapper_irq = 0;
+    switch (reg) {
+        case 0x8000: m253_prg[0] = val; break;
+        case 0xa000: m253_prg[1] = val; break;
+        case 0x9000: vrc4_ctrl = val & 0x80; break;
+        case 0x9001: set_mirror((val & 0x40) ? 2 : (val & 0x80) ? 0 : 1); break;
+        case 0x9003: fcg_irq_enabled = val >> 7; break;
+        case 0x9004: fcg_counter = fcg_latch; break;
+        case 0x9005: fcg_latch = (u16)((fcg_latch & 0xff) | val << 8); break;
+        case 0x9006: fcg_latch = (u16)((fcg_latch & 0xff00) | val); break;
     }
 }
 /* A CPU write to $8000-$FFFF, where most boards have their registers. */
@@ -3104,6 +3199,11 @@ static void mapper_write(u16 addr, u8 val) {
     } else if (mapper_id == 7) { /* AxROM */
         prg_bank = val & 7;
         set_mirror((val & 16) ? 3 : 2);
+    } else if (mapper_id == 446) {
+        if (m446_h3001())
+            h3001_write(addr, val);
+        else
+            prg_bank = val;
     } else if (mapper_id == 11) { /* Color Dreams */
         prg_bank = val & 3;
         set_chr_bank((val >> 4) & 15);
@@ -3171,6 +3271,7 @@ static void mapper_cpu_tick(void) {
         if (fcg_counter < cycles) mapper_irq = 1;
         fcg_counter = (u16)(fcg_counter - cycles);
     }
+    if (mapper_id == 446 && fcg_irq_enabled && fcg_counter && !--fcg_counter) mapper_irq = 1;
     if (mapper_id == 168 && !rc168_hold) {
         /* /IRQ follows the counter's 1024s bit: on for 1024 M2 cycles, off
          * for 1024. */
@@ -3322,8 +3423,11 @@ static u8 cpu_read_value(u16 addr) {
             return bit ? (u8)((cpu_data_bus & 0xfe) | (vrc4_ctrl & 1)) : cpu_data_bus;
         }
         if (mapper_id == 19) return n163_save[addr & 0x1fff];
-        if (mapper_id == 76 || mapper_id == 64 || mapper_id == 206 || mmc3_variant == 47
-            || mmc3_variant == 37)
+        /* the board's three solder pads, all open */
+        if (mmc3_variant == 115 && (addr & 0xe003) == 0x6002) return cpu_data_bus & 0xf8;
+        if (mapper_id == 76 || mapper_id == 64 || mapper_id == 206 || mapper_id == 446
+            || mmc3_variant == 47 || mmc3_variant == 37 || mmc3_variant == 115
+            || mmc3_variant == 268)
             return cpu_data_bus;
         if (mapper_id == 16 && fcg_board == 153)
             return fcg_ram_en ? prg_ram[addr - 0x6000] : cpu_data_bus;
@@ -3514,6 +3618,26 @@ static void cpu_write_mapped(u16 addr, u8 val) {
             raster_flush_prefix();
             m47_block = val & (mmc3_variant == 37 ? 7 : 1);
         }
+        return;
+    }
+    if (mmc3_variant == 115 && addr >= 0x6000 && addr < 0x8000) {
+        raster_flush_prefix();
+        if (!(addr & 2)) outer_regs[addr & 1] = val;
+        return;
+    }
+    if (mmc3_variant == 268 && addr >= 0x6000 && addr < 0x8000) {
+        u8 i = addr & 7, locked = (outer_regs[3] & 0x90) == 0x80;
+        if (addr >= 0x7000 || i > 5 || (locked && i != 2)) return;
+        raster_flush_prefix();
+        if (i == 2 && (outer_regs[2] & 0x80)) val = (outer_regs[2] & 0xf0) | (val & 15);
+        outer_regs[i] = val;
+        return;
+    }
+    if (mapper_id == 446 && addr >= 0x5000 && addr < 0x8000) {
+        if (addr > 0x5006 || (outer_regs[0] & 0x80)) return;
+        raster_flush_prefix();
+        outer_regs[addr & 7] = val;
+        if (addr == 0x5004 && !m446_h3001()) set_mirror(val & 1);
         return;
     }
     if (mapper_id == 46 && addr >= 0x6000 && addr < 0x8000) {
@@ -4744,6 +4868,8 @@ EXPORT void nes_init(void) {
     m253_prg[0] = m253_prg[1] = 0;
     m253_vlock = 0;
     m47_block = 0;
+    mem_zero(outer_regs, sizeof(outer_regs));
+    if (mapper_id == 446) m253_prg[1] = 1; /* H3001 games count on it */
     mem_zero(s4_chr, sizeof(s4_chr));
     mem_zero(s4_nt, sizeof(s4_nt));
     s4_ctrl = s4_prg = 0;
@@ -5099,7 +5225,8 @@ EXPORT u32 nes_load_rom(u32 len) {
     nes_apply_region();
     mmc6_mode = (mapper_id == 4 && nes2 && submapper == 1);
     if (submapper && !board
-        && !(mmc6_mode || (mapper_id == 19 && submapper == 3) || (mapper_id == 85 && submapper == 2)
+        && !(mmc6_mode || (mapper_id == 19 && submapper >= 3 && submapper <= 5)
+            || (mapper_id == 446 && submapper == 3) || (mapper_id == 85 && submapper == 2)
             || ((mapper_id == 2 || mapper_id == 3 || mapper_id == 7 || mapper_id == 11)
                 && submapper <= 2)
             || (mapper_id == 71 && submapper == 1) || (mapper_id == 1 && submapper == 5)
@@ -5122,8 +5249,10 @@ EXPORT u32 nes_load_rom(u32 len) {
         && mapper_id != 41 && mapper_id != 46 && mapper_id != 158 && mapper_id != 156
         && mapper_id != 144 && mapper_id != 105 && mapper_id != 173 && mapper_id != 253
         && mapper_id != 37 && mapper_id != 47 && mapper_id != 389 && mapper_id != 529
-        && mapper_id != 16 && mapper_id != 232)
+        && mapper_id != 16 && mapper_id != 232 && mapper_id != 115 && mapper_id != 268
+        && mapper_id != 446)
         return 5;
+    if (mapper_id == 446 && submapper != 3) return 3;
     /* The kinds of a board. Each stays 0 where it has no part. */
     mmc3_variant = (mapper_id == 4 && submapper == 3) ? 3 : 0;
     mmc1_serom = mapper_id == 1 && submapper == 5;
@@ -5154,6 +5283,27 @@ EXPORT u32 nes_load_rom(u32 len) {
             return 7;
         mmc3_variant = mapper_id;
         mapper_id = 4;
+    }
+    if (mapper_id == 115) {
+        /* SFC-02B: up to 512 KiB each of PRG and CHR ROM; no PRG RAM. */
+        if (!rom_input[5] || rom_input[5] > 64 || rom_input[4] > 32 || (rom_input[6] & 0x0a)
+            || (nes2 && (rom_input[10] || rom_input[11])))
+            return 7;
+        mmc3_variant = 115;
+        mapper_id = 4;
+    }
+    if (mapper_id == 268 || mapper_id == 446) {
+        /* No PRG RAM. CHR RAM of 8 to 256 KiB; 268 may have ROM instead. */
+        u8 size = rom_input[11];
+        if ((rom_input[6] & 0x0a) || rom_input[10]
+            || (rom_input[5] ? size || mapper_id == 446 || rom_input[5] > 128
+                             : size < 7 || size > 12))
+            return 7;
+        if (size) chr_ram_1k = (u16)((64u << size) >> 10);
+        if (mapper_id == 268) {
+            mmc3_variant = 268;
+            mapper_id = 4;
+        }
     }
     {
         u8 battery = (rom_input[6] & 2) != 0, b10 = rom_input[10];
@@ -5368,10 +5518,11 @@ EXPORT u32 nes_load_rom(u32 len) {
     if (mapper_id == 64 && (!chr_banks || chr_banks > 32 || prg_banks > 16)) return 7;
     /* Only 8 KiB with a battery, or no RAM at all; the chip's own is extra. */
     if (mapper_id == 19
-        && (!nes2 || submapper != 3 || rom_input[10] != ((rom_input[6] & 2) ? 0x70 : 0)
+        && (!nes2 || submapper < 3 || rom_input[10] != ((rom_input[6] & 2) ? 0x70 : 0)
             || rom_input[11] || (rom_input[6] & 8)))
         return 14;
     if (mapper_id == 19 && !(rom_input[6] & 2)) prg_ram_mask = 0;
+    n163_level = submapper == 5 ? 0.0054f : submapper == 4 ? 0.0042f : 0.0025f;
     if (mapper_id == 19 && (!chr_banks || chr_banks > 32 || prg_banks > 32)) return 7;
     /* Explicit VRC7a 8K battery or volatile PRG RAM, 8K volatile CHR RAM
        or CHR ROM only; do not silently accept other save geometries. */
@@ -5419,7 +5570,8 @@ EXPORT u32 nes_load_rom(u32 len) {
                       : (rom_input[6] & 1);
     board_counts = mapper_id == 105 || mapper_id == 18 || mapper_id == 24 || mapper_id == 26
                    || mapper_id == 529 || mapper_id == 253 || mapper_id == 16 || mapper_id == 168
-                   || mapper_id == 69 || mapper_id == 67 || mapper_id == 23 || mapper_id == 25;
+                   || mapper_id == 69 || mapper_id == 67 || mapper_id == 23 || mapper_id == 25
+                   || mapper_id == 446;
     rom_len = len;
     nes_init();
     return 0;
@@ -5429,7 +5581,8 @@ EXPORT u32 nes_get_rom_capacity(void) { return ROM_CAPACITY; }
 /* The mapper number, or the one of the variant found. */
 EXPORT u32 nes_get_mapper(void) {
     return rambo_tls ? 158
-        : (mmc3_variant >= 118 || mmc3_variant == 12 || mmc3_variant == 37 || mmc3_variant == 47)
+        : (mmc3_variant >= 118 || mmc3_variant == 12 || mmc3_variant == 37 || mmc3_variant == 47
+           || mmc3_variant == 115)
             ? mmc3_variant
         : fcg_board ? fcg_board
         : fcg_eeprom == 1 ? 159

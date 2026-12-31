@@ -262,7 +262,7 @@ void cart_map(const u8 *r, u32 size, u32 map_mode, u32 sram_size) {
         if (b < 0x40 && a < 0x8000) {
             if (a < 0x2000) set_page(p, P_WRAM, a);
             else if (a < 0x6000) set_page(p, P_IO, 0);
-            else if (map_mode && sram_size && (b & 0x20) && (map_mode == 1 || bank & 0x80))
+            else if (map_mode && sram_size && (b & 0x20))
                 set_page(p, P_SRAM, ((b & 0x1F) << 13) | (a - 0x6000));
             continue;
         }

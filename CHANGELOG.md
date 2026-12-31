@@ -4,6 +4,8 @@
 
 - Game Boy Advance: BattleBots: Beyond the BattleBox no longer stays on a white screen. Writing to a cartridge's EEPROM save chip now takes the time it does on the console.
 - Nintendo 64: Dezaemon 3D keeps its saves. Its cartridge has three times the usual save memory.
+- NES: four more kinds of cartridge play, those of Mappy Kids, Thunderbolt Fighting Plane, Hammerin' Harry 2, and the later releases of Exploding Fist, River City Basketball and River City Fighting Legend.
+- Super Nintendo: Trials of Mana no longer goes black after its opening, and SD Gundam GX asks for the chip file it needs, the DSP-3, and plays with it.
 
 ## 1.1 (29 December 2026)
 

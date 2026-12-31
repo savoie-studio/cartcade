@@ -50,7 +50,7 @@ static EmuInfo info = {
     X(ss_reload) X(ss_counter) X(s4_chr) X(s4_nt) X(s4_ctrl) X(s4_prg) X(m12_outer) X(m41_outer) \
     X(m46_regs) X(rambo_tls) X(m156_chr) X(m156_prg) X(m105_state) X(m105_counter) X(m173_p) \
     X(m173_r) X(m173_s) X(m173_inv) X(m173_inc) X(m173_out) X(m253_prg) X(m253_vlock) \
-    X(m47_block) X(chr_off) X(vrc4_ctrl) X(s3_counter) X(s3_ctrl) X(mmc6_mode) \
+    X(m47_block) X(outer_regs) X(chr_off) X(vrc4_ctrl) X(s3_counter) X(s3_ctrl) X(mmc6_mode) \
     X(mmc1_ram_mode) X(mmc5_ram_config) X(mmc5_save_size) \
     /* mappers */ \
     X(mirror_mode) X(chr_bank) X(prg_bank) \
@@ -125,6 +125,9 @@ static EmuInfo info = {
  *   rom_input                 the ROM itself; the state records its hash.
  *   prg_rom chr_rom           pointers into the ROM, fixed at load
  *   board_sub prg_ram_mask    what the header says of the board, fixed at load
+ *   n163_level                likewise
+ *   chr_mem                   saved separately in the CHRM chunk, when it isn't
+ *                             chr_ram
  *   vrc7_sound                saved separately in the OPLL chunk
  *   vrc7_tuned                worked out from the VRC7's registers
  *   framebuffer audio_buf
@@ -134,7 +137,7 @@ static EmuInfo info = {
  *   rom_cheats rom_cheat_count
  *                             the cheats in use, a host setting
  * The adapter's own variables (below):
- *   loaded rom_hash normal_speed save_size
+ *   loaded rom_hash normal_speed save_size chr_mem_size
  *                             the loaded game, fixed at load; the hash is
  *                             saved in the ROMH chunk and checked
  *   pending_input device pointer_x pointer_y pointer_buttons
@@ -171,8 +174,8 @@ static EmuInfo info = {
  *   board_counts left_blank spr_kept
  *                             worked out from the rest, at the latest when a
  *                             frame starts
- * NES_STATE_EXCLUDED: rom_input prg_rom chr_rom board_sub prg_ram_mask
- *   vrc7_sound vrc7_tuned framebuffer audio_buf bus_flat_memory chan_vol
+ * NES_STATE_EXCLUDED: rom_input prg_rom chr_rom board_sub prg_ram_mask n163_level
+ *   chr_mem chr_mem_size vrc7_sound vrc7_tuned framebuffer audio_buf bus_flat_memory chan_vol
  *   loaded rom_hash normal_speed save_size pending_input video_ptr audio_stereo
  *   device pointer_x pointer_y pointer_buttons wanted four_score four_pads
  *   gun_on gun_trigger gun_x gun_y paddle_on paddle_turn paddle_fire
@@ -199,6 +202,7 @@ static u32 loaded;
 static u8 normal_speed;          /* a game that never runs overclocked */
 static u32 rom_hash[2];          /* FNV-1a 64-bit of the ROM file, as two halves */
 static u32 save_size;            /* battery-backed bytes; 0 if no battery */
+static u32 chr_mem_size;         /* CHR RAM too large for chr_ram, or 0 */
 static u32 pending_input[NES_PORTS];
 static u32 device, wanted;       /* EMU_DEV_ kinds: plugged in; the game's own */
 static s32 pointer_x = -1, pointer_y = -1;
@@ -362,6 +366,14 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
     }
     state_max = emu_state_size_for(NES_STATE_BYTES + sizeof rom_hash + sizeof vrc7_sound, 4)
         + emu_layout_room();
+    if (chr_ram_1k * 1024 > sizeof chr_ram) {
+        u8 *big = (u8 *)emu_alloc(chr_ram_1k * 1024);
+        if (!big) return emu_fail(EMU_ERR_MEMORY, "Out of memory.");
+        chr_mem = big;
+        chr_mem_size = chr_ram_1k * 1024;
+        memset(chr_mem, 0, chr_mem_size);
+        state_max += 16 + chr_mem_size;
+    }
     if (mapper_id == 85) state_max += 48 * 1024;     /* the VRC7 took more room in older states */
     if (mapper_id == 20) state_max += 16 + fds_sides * FDS_TRACK;
     state_buf = (u8 *)emu_alloc(state_max);
@@ -433,6 +445,7 @@ EMU_EXPORT void emu_reset(u32 hard) {
         nes_apply_region();
         set_speed();
         nes_init();
+        if (chr_mem_size) memset(chr_mem, 0, chr_mem_size);
         if (save_size) memcpy(save_ptr(), save_scratch, save_size);
     } else {
         nes_soft_reset();
@@ -570,6 +583,7 @@ EMU_EXPORT u32 emu_state_save(void) {
         emu_state_chunk(&w, "OPLL", &vrc7_sound, sizeof vrc7_sound);
         emu_state_layout(&w, "OPLL");
     }
+    if (chr_mem_size) emu_state_chunk(&w, "CHRM", chr_mem, chr_mem_size);
     /* The BIOS's hash and which sides follow, then their tracks. */
     if (mapper_id == 20) {
         u32 head[3] = { (u32)bios_hash, (u32)(bios_hash >> 32), fds_written }, sides = 0;
@@ -631,7 +645,7 @@ static void state_disk_load(const u8 *disk) {
 /* Everything is checked before anything changes. */
 EMU_EXPORT s32 emu_state_load(u32 size) {
     EmuStateReader r;
-    const u8 *hash, *src, *disk = 0;
+    const u8 *hash, *src, *disk = 0, *pictures = 0;
     s32 rc;
     if (!loaded) return emu_fail(EMU_ERR_NOT_LOADED, "No game loaded.");
     if (size > state_max) return emu_fail(EMU_ERR_STATE, "Save state is too large.");
@@ -645,6 +659,10 @@ EMU_EXPORT s32 emu_state_load(u32 size) {
         return emu_fail(EMU_ERR_STATE, "Save state is for a different game.");
     rc = emu_state_values(&r, "NES ", state_new, NES_STATE_BYTES);
     if (rc) return rc;
+    if (chr_mem_size) {
+        pictures = emu_state_need(&r, "CHRM", chr_mem_size);
+        if (!pictures) return emu_fail(EMU_ERR_STATE, "Save state is missing data.");
+    }
     if (mapper_id == 85) {
         rc = emu_state_values(&r, "OPLL", &vrc7_new, sizeof vrc7_new);
         if (rc) return rc;
@@ -667,6 +685,7 @@ EMU_EXPORT s32 emu_state_load(u32 size) {
 #define NES_GET(var) memcpy(&var, src, sizeof var); src += sizeof var;
     NES_STATE(NES_GET)
 #undef NES_GET
+    if (pictures) memcpy(chr_mem, pictures, chr_mem_size);
     if (disk) {
         fds_written = disk[8];
         if (fds_side >= fds_sides) fds_side = FDS_NO_DISK;
