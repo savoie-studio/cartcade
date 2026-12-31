@@ -1755,7 +1755,7 @@ async function keptChecks(send) {
     $('tv-view').click(); await sleep(400);
     const seen = [...document.querySelectorAll('#big-menu .menu-picture')].map(e =>
       e.querySelector('img')?.naturalWidth ?? '');
-    want('in the TV view ' + seen, seen.join() === '60,0,');
+    want('in the TV view ' + seen, seen.join() === '60,,');
     document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
     await sleep(100);
     [...document.querySelectorAll('#big-menu .menu-item')].find(b =>

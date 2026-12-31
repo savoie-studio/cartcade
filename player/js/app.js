@@ -3612,10 +3612,14 @@ function redrawInPlace() {
   ul.scrollTop = at;
 }
 
+// How far ahead of the user the library gets ready, in pixels: far enough for
+// a fast scroll not to catch up with the pictures.
+const LIB_AHEAD = 2500;
+
 // Reads the pictures as they come near, and lets go of those far away.
 const arrivals = new IntersectionObserver(entries => {
   for (const { target, isIntersecting } of entries) target.near(isIntersecting);
-}, { root: $('lib-list'), rootMargin: '600px 0px' });
+}, { root: $('lib-list'), rootMargin: `${LIB_AHEAD}px 0px` });
 
 // The place of a game's picture: its title on a card until there is one.
 function coverBox(g, title) {
@@ -3633,9 +3637,12 @@ function coverBox(g, title) {
     if (!url) return;
     const img = document.createElement('img');
     img.alt = '';
-    // Shown once it is whole; a damaged file leaves the title.
-    img.onload = () => { if (wanted) box.replaceChildren(img); };
+    // Shown once it is ready to draw: put in the page sooner, it is blank for a
+    // moment. A damaged file leaves the title.
+    img.decoding = 'sync';
     img.src = url;
+    try { await img.decode(); } catch { return; }
+    if (wanted) box.replaceChildren(img);
   };
   arrivals.observe(box);
   return box;
@@ -3701,7 +3708,8 @@ function moreGames() {
 }
 $('lib-list').addEventListener('scroll', ev => {
   const el = ev.target;
-  if (lib.shown < lib.list.length && el.scrollTop + el.clientHeight > el.scrollHeight - 400)
+  if (lib.shown < lib.list.length &&
+      el.scrollTop + el.clientHeight > el.scrollHeight - 2 * LIB_AHEAD)
     moreGames();
 });
 

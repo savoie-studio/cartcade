@@ -224,15 +224,22 @@ export class BigMenu {
   // A game's picture, with its title there until there is one.
   #picture({ title, thumb, art }) {
     const box = make('span', 'menu-picture');
-    const show = url => {
-      if (!url) return;
+    const image = url => {
       const img = make('img', '');
-      img.src = url;
       img.alt = '';
+      img.decoding = 'sync';
+      img.src = url;
+      return img;
+    };
+    // Box art is shown once it is ready to draw; a damaged file leaves the title.
+    const show = async url => {
+      if (!url) return;
+      const img = image(url);
+      try { await img.decode(); } catch { return; }
       box.replaceChildren(img);
     };
-    if (!thumb) box.append(title);
-    if (thumb) show(thumb); else if (art) box.load = () => art().then(show);
+    if (thumb) box.append(image(thumb)); else box.append(title);
+    if (!thumb && art) box.load = () => art().then(show);
     return box;
   }
 

@@ -3713,15 +3713,22 @@ class BigMenu {
   // A game's picture, with its title there until there is one.
   #picture({ title, thumb, art }) {
     const box = make('span', 'menu-picture');
-    const show = url => {
-      if (!url) return;
+    const image = url => {
       const img = make('img', '');
-      img.src = url;
       img.alt = '';
+      img.decoding = 'sync';
+      img.src = url;
+      return img;
+    };
+    // Box art is shown once it is ready to draw; a damaged file leaves the title.
+    const show = async url => {
+      if (!url) return;
+      const img = image(url);
+      try { await img.decode(); } catch { return; }
       box.replaceChildren(img);
     };
-    if (!thumb) box.append(title);
-    if (thumb) show(thumb); else if (art) box.load = () => art().then(show);
+    if (thumb) box.append(image(thumb)); else box.append(title);
+    if (!thumb && art) box.load = () => art().then(show);
     return box;
   }
 
@@ -10287,10 +10294,14 @@ function redrawInPlace() {
   ul.scrollTop = at;
 }
 
+// How far ahead of the user the library gets ready, in pixels: far enough for
+// a fast scroll not to catch up with the pictures.
+const LIB_AHEAD = 2500;
+
 // Reads the pictures as they come near, and lets go of those far away.
 const arrivals = new IntersectionObserver(entries => {
   for (const { target, isIntersecting } of entries) target.near(isIntersecting);
-}, { root: $('lib-list'), rootMargin: '600px 0px' });
+}, { root: $('lib-list'), rootMargin: `${LIB_AHEAD}px 0px` });
 
 // The place of a game's picture: its title on a card until there is one.
 function coverBox(g, title) {
@@ -10308,9 +10319,12 @@ function coverBox(g, title) {
     if (!url) return;
     const img = document.createElement('img');
     img.alt = '';
-    // Shown once it is whole; a damaged file leaves the title.
-    img.onload = () => { if (wanted) box.replaceChildren(img); };
+    // Shown once it is ready to draw: put in the page sooner, it is blank for a
+    // moment. A damaged file leaves the title.
+    img.decoding = 'sync';
     img.src = url;
+    try { await img.decode(); } catch { return; }
+    if (wanted) box.replaceChildren(img);
   };
   arrivals.observe(box);
   return box;
@@ -10376,7 +10390,8 @@ function moreGames() {
 }
 $('lib-list').addEventListener('scroll', ev => {
   const el = ev.target;
-  if (lib.shown < lib.list.length && el.scrollTop + el.clientHeight > el.scrollHeight - 400)
+  if (lib.shown < lib.list.length &&
+      el.scrollTop + el.clientHeight > el.scrollHeight - 2 * LIB_AHEAD)
     moreGames();
 });
 
@@ -11775,7 +11790,7 @@ return {  };
         <button id="factory-reset" class="danger">Reset everything…</button>
       </div>
     </details>
-    <p class="hint">Cartcade 1.2</p>
+    <p class="hint">Cartcade 1.2.1 (unreleased)</p>
   </aside>
 </main>
 

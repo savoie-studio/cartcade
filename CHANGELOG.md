@@ -1,5 +1,9 @@
 # What's new
 
+## 1.2.1 (unreleased)
+
+- Library: box art no longer flickers while you scroll, in the TV view too. Pictures are read further ahead, and each is shown once it is ready to draw.
+
 ## 1.2 (31 December 2026)
 
 - Brightness, under Picture and sound and in the big menu: up brings out dark places without washing out the rest, down dims the picture. A game can keep its own.
