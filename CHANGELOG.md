@@ -1,6 +1,6 @@
 # What's new
 
-## 1.2.1 (unreleased)
+## 1.2.1 (31 December 2026)
 
 - Library: box art no longer flickers while you scroll, in the TV view too. Pictures are read further ahead, and each is shown once it is ready to draw.
 
