@@ -1,6 +1,6 @@
 # What's new
 
-## Next version
+## 1.2 (unreleased)
 
 - Library: a save file next to a game, with exactly its name and ending in `.sav`, is imported the first time you play the game.
 - Game Boy Advance: BattleBots: Beyond the BattleBox no longer stays on a white screen. Writing to a cartridge's EEPROM save chip now takes the time it does on the console.

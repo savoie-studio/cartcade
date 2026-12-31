@@ -29,6 +29,16 @@ Then open <http://localhost:8642> and choose **Test system** under More. Opened 
 
 To try the BIOS panel, the Test system takes any file of 16 bytes to 64 KiB that starts with `TBIO`, and shows it as a colored square at the top of its screen.
 
+## Versions
+
+The top heading of `CHANGELOG.md` is the current version, and the line at the bottom of the settings panel (`player/index.html`) shows the same.
+
+- **1.1 to 1.1.1:** only fixes.
+- **1.1 to 1.2:** anything new, with or without fixes.
+- **1.x to 2.0:** older saves, save states or backups stop working, or a major redesign.
+
+After a release, the next version starts as `(unreleased)` in both places. To release it, put the date in the heading, take `(unreleased)` out of the player, build, and run every test.
+
 ## Test
 
 ```sh
@@ -131,6 +141,7 @@ The Game Boy's **Run games on** is `emu_set_model`, another optional export.
 | `capture.mjs` | Names and sizes of screenshots and clips |
 | `features.mjs` | Turning systems and features off: what goes with what in every combination of two, and whose each stored save is |
 | `printer.mjs` | The Game Boy Printer: a made-up game prints over the cable, and packed data, margins, palettes, damaged and broken-off packets |
+| `version.mjs` | The player and the single file show the version at the top of the changelog, and the next number follows the last |
 
 ### Systems
 

@@ -63,6 +63,8 @@ in_parts() {
 
 # Controller input, and the sound path on its way out.
 sound() {
+  echo "== Version"
+  node tests/version.mjs
   echo "== Controller input"
   node tests/input.mjs
   echo "== Sound output"
