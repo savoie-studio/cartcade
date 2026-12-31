@@ -16,7 +16,7 @@ export const FEATURES = [
   { id: 'gb', name: 'Game Boy / Color', settings: ['gbModel'] },
   { id: 'gba', name: 'Game Boy Advance', settings: [] },
   { id: 'snes', name: 'Super Nintendo', settings: ['snesDevice', 'scopeTurbo'] },
-  { id: 'n64', name: 'Nintendo 64', settings: ['n64Paks', 'n64GbGames'] },
+  { id: 'n64', name: 'Nintendo 64', settings: ['n64Paks', 'n64GbGames', 'n64Wide'] },
   { id: 'vb', name: 'Virtual Boy', settings: ['vbView', 'vbColor'] },
   { id: 'pm', name: 'Pokémon Mini', settings: [] },
   { id: 'gw', name: 'Game & Watch', settings: ['gwView'] },

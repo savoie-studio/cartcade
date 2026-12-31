@@ -803,6 +803,16 @@ async function dropChecks(send) {
       got.pad = word(0x80300104);
       for (const k of ['ArrowUp', 'KeyX', 'KeyS', 'KeyI']) key(window, k, 'keyup');
       await sleep(200); got.rest = word(0x80300104);
+      // Stretched to 16:9, remembered for this game, and as it was again. The
+      // last area drawn to is the picture's.
+      const gl = $('screen').getContext('webgl2'), draw = gl.viewport, wide = $('n64-wide');
+      let shape;
+      gl.viewport = (x, y, w, h) => { shape = (w / h).toFixed(2); draw.call(gl, x, y, w, h); };
+      const looks = () => [wide.checked, wide.disabled, shape,
+        Object.keys(JSON.parse(localStorage.getItem('multi-emu-settings')).n64Wide ?? {}).length];
+      got.wide = [];
+      for (let i = 0; i < 2; i++) { wide.click(); await sleep(200); got.wide.push(looks().join()); }
+      delete gl.viewport;
       // Another pak, chosen in the panel, is in the controller at once and is
       // remembered for this game.
       const pak = v => { $('n64-pak').value = v; $('n64-pak').dispatchEvent(new Event('change')); };
@@ -838,14 +848,17 @@ async function dropChecks(send) {
         parseInt(word(0x80300100), 16) - parseInt(at, 16) < 60];
       if ($('pause').textContent === 'Resume') $('pause').click();
       got.size = [$('screen').width > 0, e.emu_video_width(), e.emu_video_height()];
-      $('close-game').click(); await sleep(300);
+      wide.click(); $('close-game').click(); await sleep(300);
+      got.ended = [wide.checked, wide.disabled];
       const right = got.loaded.includes('Nintendo 64') && got.rows.includes('Z S;') &&
         got.rows.includes('C up I') &&
         got.rows.includes('Stick up ↑') && got.rows.split(';').length === 18 &&
         got.pad === 'a0080050' && got.rest === '00000000' &&
           got.pak.join() === 'true,Automatic (Rumble Pak),false' &&
           got.swapped[0] && got.swapped[2] === 0 && got.swapped[3] === 'pak' &&
-        got.auto.join() === '4,{}' && got.saved.startsWith('Saved') && got.small.every(Boolean) &&
+        got.wide.join(' ') === 'true,false,1.78,1 false,false,1.33,0' && got.ended.join() ===
+          'false,true' && got.auto.join() === '4,{}' &&
+          got.saved.startsWith('Saved') && got.small.every(Boolean) &&
           got.back[0].startsWith('Loaded') && got.back[1] && got.back[2];
       if (!right) throw new Error(JSON.stringify(got));
       return true;`);
@@ -1155,7 +1168,7 @@ async function backupChecks(send) {
       clipToDisk: false, vbView: 2, vbColor: 'ffffff', gwView: 1,
       ownLook: { tv: { filter: 'crt', cable: 'off' },
         handheld: { filter: 'lcd', ghosting: false, lcdColors: { gba: true } } },
-      n64Paks: { 'n64:made-up': 'rumble' },
+      n64Paks: { 'n64:made-up': 'rumble' }, n64Wide: { 'n64:made-up': true },
       n64GbGames: { 'n64:made-up': { name: 'made up.gb', folder: 'f1', path: 'made up.gb' } } };
   await inPage(send, `${helpers}
     $('mute').click();                         // any change stores every setting

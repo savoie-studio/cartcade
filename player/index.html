@@ -328,6 +328,11 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
       <p class="hint" data-for="nes fds snes n64 sgb"><span id="tv-names"></span>. The cable blends
         fine patterns, which many games used for see-through effects and shading. It looks most like
         an old television with CRT.</p>
+      <div class="row" data-for="n64">
+        <label title="For games with a widescreen mode of their own, which look too thin otherwise">
+          <input id="n64-wide" type="checkbox"> Stretch to 16:9</label>
+        <span id="n64-wide-note" class="hint"></span>
+      </div>
       <p class="subhead" data-for="gb gba vb pm">Handhelds</p>
       <div class="row" data-for="gb gba vb pm">
         <label for="handheld-preset">Preset</label>

@@ -55,7 +55,8 @@ const DEFAULTS = {
   slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
   gbModel: 0, nesRegion: 0, nesDevice: 'auto', snesDevice: 'auto', scopeTurbo: false,
   diskAuto: true,
-  tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, runAhead: 0,
+  tiltMouse: false, rumble: true, light: 96, n64Paks: {}, n64GbGames: {}, n64Wide: {},
+  runAhead: 0,
   nesEdges: false, panelTab: 'game', touchButtons: 'auto', fastSpeed: 3,
   fastMute: false, vbView: 0, vbColor: 'ff0000', gwView: 0, off: [], resume: false,
   favorites: [], autofire: {}, clipToDisk: true, covers: true, hiddenArt: [],
@@ -1535,6 +1536,14 @@ function applyScreen() {
   video.integerScale = settings.integerScale && !drawing;
   video.lcdColors = lcd && box.checked ? lcd : null;
   video.trim = wired && settings.trimEdges;
+  // Some Nintendo 64 games squeeze a wider view into the picture, for a
+  // widescreen television to stretch from 4:3 to 16:9. Kept for each game.
+  const wide = $('n64-wide'), n64 = id === 'n64';
+  wide.disabled = !n64;
+  wide.checked = n64 && !!settings.n64Wide[session.gameKey];
+  $('n64-wide-note').textContent = n64 ? 'Only for this game, with its own widescreen mode on.'
+    : 'For Nintendo 64 games. Open one first.';
+  video.stretch = wide.checked ? 4 / 3 : 1;
   video.brightness = settings.brightness / 100;
   $('brightness').value = String(settings.brightness);
   $('brightness-value').textContent = `${settings.brightness}%`;
@@ -2018,6 +2027,13 @@ function initSettingsUi() {
   trim.checked = settings.trimEdges;
   trim.onchange = () => { settings.trimEdges = trim.checked; persist(); applyScreen(); };
 
+  $('n64-wide').onchange = ev => {
+    if (session?.system.id !== 'n64') return;
+    if (ev.target.checked) settings.n64Wide[session.gameKey] = true;
+    else delete settings.n64Wide[session.gameKey];
+    persist();
+    applyScreen();
+  };
   $('brightness').oninput = ev => {
     settings.brightness = +ev.target.value;
     persist();
@@ -3806,6 +3822,9 @@ function menuRows() {
   }
   if (!session || !session.handheld) preset(session ? 'Picture' : 'Picture, TV consoles', 'tv');
   if (!session || session.handheld) preset(session ? 'Picture' : 'Picture, handhelds', 'handheld');
+  if (session?.system.id === 'n64')
+    rows.push({ label: 'Stretch to 16:9', value: $('n64-wide').checked ? 'On' : 'Off',
+      change: () => $('n64-wide').click() });
   rows.push({ label: 'Brightness', value: `${settings.brightness}%`, change: by => {
     const range = $('brightness');
     range.value = String(settings.brightness + by * 10);

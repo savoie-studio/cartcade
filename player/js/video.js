@@ -260,6 +260,7 @@ export class Video {
     this.ghosting = false;
     this.brightness = 1;    // see `brighter`
     this.crop = null;       // { left, right, top, bottom }: source pixels not shown
+    this.stretch = 1;       // how much wider than that, as a widescreen television shows it
     this.src = { width: 0, height: 0 };
     this.gl = canvas.getContext('webgl2',
       { alpha: false, antialias: false, preserveDrawingBuffer: false });
@@ -394,7 +395,7 @@ export class Video {
       this.canvas.height = ch;
     }
     const { width: sw, height: sh, tall = 1 } = this.src;
-    const ratio = (sw * this.aspect * tall) / sh;
+    const ratio = (sw * this.aspect * this.stretch * tall) / sh;
     let h = Math.min(ch, cw / ratio);
     if (this.integerScale) h = wholeSize(h, sh, this.trim);
     const w = Math.round(h * ratio);

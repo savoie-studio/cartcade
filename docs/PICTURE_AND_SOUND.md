@@ -22,6 +22,7 @@ Changing one of a preset's settings makes it **Your own mix**, which is kept whi
 - **LCD colors:** shows Game Boy Color and Advance games in the paler colors of the console's own screen, which they were drawn for. Set for each system.
 - **Screen ghosting:** blends each Game Boy or Game Boy Advance picture with the ones before.
 - **Brightness:** 50% to 200%. Up brings out dark places while black stays black and white stays white; down dims the whole picture.
+- **Stretch to 16:9:** for Nintendo 64 games with a widescreen mode, such as Donkey Kong 64 (Options, Screen size). Those squeeze a wider view into the picture for a widescreen television to stretch. Turn on the game's mode as well; without it everything looks too wide. Kept for each game.
 - **Whole-number scaling:** gives every line the same height, so scanlines come out even.
 - **Trim edges to fill:** lets whole-number scaling go one size up when that cuts at most a fourteenth of the picture. Handheld games are never trimmed.
 
