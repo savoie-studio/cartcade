@@ -18,7 +18,7 @@ if (!chrome) { console.log('SKIP: no Chrome found'); process.exit(0); }
 
 // ---- runs in the page ----
 // Every check, as [name, passed, what was seen].
-async function checks(Video, wholeSize) {
+async function checks(Video, wholeSize, brighter) {
   const results = [], ok = (name, good, detail) => results.push([name, !!good, detail]);
   const canvas = document.createElement('canvas');
   document.body.append(canvas);
@@ -147,6 +147,23 @@ async function checks(Video, wholeSize) {
       kept.toFixed(2));
   }
 
+  // Brightness, with every filter: 1 changes nothing, up keeps black and white
+  // where they are, and down dims all alike.
+  const steps = [0, 20, 60, 128, 255];
+  for (const filter of ['sharp', 'smooth', 'scanlines', 'lcd', 'crt']) {
+    const at = brightness => {
+      const shown = see({ filter, brightness }, frame(256, 224, (x, y) =>
+        [0, 1, 2].map(() => steps[Math.min(4, Math.floor(y / 45))])));
+      return steps.map((_, i) => shown(128, i * 45 + 20));
+    };
+    const plain = at(1), up = at(1.5), down = at(0.5);
+    const want = by => plain.map(c => c.map(v => Math.round(brighter(v / 255, by) * 255)));
+    ok(`${filter}: brightness up and down`, up.every((c, i) => near(c, want(1.5)[i], 2)) &&
+      down.every((c, i) => near(c, want(0.5)[i], 2)) && up[0][0] === 0 && up[1][0] > plain[1][0],
+      JSON.stringify([plain, up, down]));
+  }
+  video.brightness = 1;
+
   // Whole-number scaling, with and without trimming.
   // [room on screen, lines, height shown, height shown with trimming]
   for (const [room, lines, plain, trimmed] of [
@@ -240,8 +257,9 @@ ${checks}
 ${draw}
 let answer;
 try {
-  const { Video, wholeSize } = await import('/video.js');
-  answer = await ${jobs ? `draw(Video, ${JSON.stringify(jobs)})` : 'checks(Video, wholeSize)'};
+  const { Video, wholeSize, brighter } = await import('/video.js');
+  answer = await ${jobs ? `draw(Video, ${JSON.stringify(jobs)})`
+    : 'checks(Video, wholeSize, brighter)'};
 }
 catch (e) { answer = [['the page: ' + (e.stack ?? e), false]]; }
 fetch('/done', { method: 'POST', body: JSON.stringify(answer) });

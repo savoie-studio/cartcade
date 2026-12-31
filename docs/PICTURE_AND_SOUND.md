@@ -21,6 +21,7 @@ Changing one of a preset's settings makes it **Your own mix**, which is kept whi
 - **TV cable:** S-Video softens colors a little. Composite also blends fine patterns into colors and fringes, as most televisions showed them. Best with the CRT filter.
 - **LCD colors:** shows Game Boy Color and Advance games in the paler colors of the console's own screen, which they were drawn for. Set for each system.
 - **Screen ghosting:** blends each Game Boy or Game Boy Advance picture with the ones before.
+- **Brightness:** 50% to 200%. Up brings out dark places while black stays black and white stays white; down dims the whole picture.
 - **Whole-number scaling:** gives every line the same height, so scanlines come out even.
 - **Trim edges to fill:** lets whole-number scaling go one size up when that cuts at most a fourteenth of the picture. Handheld games are never trimmed.
 

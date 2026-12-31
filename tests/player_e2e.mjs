@@ -1138,7 +1138,7 @@ async function backupChecks(send) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   // Every setting away from its default, and cheats of every kind.
   const chosen = { filter: 'smooth', handheldFilter: 'lcd', integerScale: true, trimEdges: true,
-    lcdColors: { gb: true, gba: true },
+    brightness: 140, lcdColors: { gb: true, gba: true },
     audioFilter: 'warm', volume: 0.35, muted: true,
     channelVolumes: { 'Pulse 1': 40 }, slot: 3,
     mappings: { keyboard: { gb: { A: ['KeyQ'] }, snes: { X: ['KeyU'] } } },
@@ -1237,10 +1237,11 @@ async function backupChecks(send) {
       $('nes-region').value, $('mute').checked, $('integer-scale').checked, $('trim-edges').checked,
       $('scope-turbo').checked, $('run-ahead').value, $('tv-cable').value, $('ghosting').checked,
       $('nes-edges').checked, $('slot').value, $('panel').hidden, $('fast-speed').value,
-      $('fast-mute').checked, $('disk-auto').checked];
+      $('fast-mute').checked, $('disk-auto').checked, $('brightness').value,
+      $('brightness-value').textContent];
     if (JSON.stringify(shown) !== JSON.stringify([want.filter, want.handheldFilter,
       want.audioFilter, '150', '2', '2', true, true, true,
-      true, '2', 'composite', true, true, '3', true, '6', true, false]))
+      true, '2', 'composite', true, true, '3', true, '6', true, false, '140', '140%']))
       throw new Error(JSON.stringify(shown));
     $('test-system').click(); await sleep(900);
     const slot = !$('slot').options[2].text.includes('empty'),
@@ -1453,6 +1454,19 @@ async function menuChecks(send) {
     await press('A'); await sleep(500);
     got.push(box.hidden, $('pause').textContent === 'Pause',
       !$('slot').selectedOptions[0].text.includes('empty'));
+    if (!got.every(Boolean)) throw new Error(got.join() + ' ' + at());
+    return true;`);
+  await check('brightness goes up and down in the menu, as far as it can and no farther', `
+    const stored = () => JSON.parse(localStorage.getItem('multi-emu-settings')).brightness;
+    await press('L3', 'R3'); await choose('Brightness');
+    const got = [at().startsWith('Brightness100%')];
+    await press('RIGHT'); got.push(at().startsWith('Brightness110%'), stored() === 110,
+      $('brightness').value === '110', $('brightness-value').textContent === '110%');
+    for (let i = 0; i < 7; i++) await press('LEFT');
+    got.push(at().startsWith('Brightness50%'), stored() === 50);
+    for (let i = 0; i < 5; i++) await press('RIGHT');
+    got.push(stored() === 100);
+    await press('B');
     if (!got.every(Boolean)) throw new Error(got.join() + ' ' + at());
     return true;`);
   await check('keys work the menu too, and a game played is under Recent with its picture', `

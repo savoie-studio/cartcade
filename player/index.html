@@ -353,6 +353,11 @@ if (location.protocol === 'file:') addEventListener('DOMContentLoaded', () => {
         effects. <span data-for="pm">The Pokémon Mini always has it.</span></p>
       <p class="subhead">Every system</p>
       <div class="row">
+        <label for="brightness">Brightness</label>
+        <input id="brightness" type="range" min="50" max="200" step="10">
+        <output id="brightness-value" for="brightness"></output>
+      </div>
+      <div class="row">
         <label
           title="Every line of the picture gets the same height, so scanlines come out even">
           <input id="integer-scale" type="checkbox"> Whole-number scaling</label>

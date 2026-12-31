@@ -16,7 +16,7 @@ assert.equal(new Set(named).size, named.length);
 for (const key of named) assert.match(defaults, new RegExp(`\\b${key}: `), key);
 
 const start = () => ({ filter: 'sharp', handheldFilter: 'lcd', tvCable: 'off', ghosting: false,
-  integerScale: false, trimEdges: false, ownLook: {}, lcdColors: { gb: true },
+  integerScale: false, trimEdges: false, brightness: 100, ownLook: {}, lcdColors: { gb: true },
   nesEdges: false, vbView: 0, vbColor: 'ff0000', gwView: 0, audioFilter: 'off',
   autofire: { gb: { buttons: ['A'], frames: 2 } },
   channelVolumes: { 'gb:Wave': 50, 'nes:Noise': 20 }, overclock: 100, runAhead: 0, gbModel: 0,

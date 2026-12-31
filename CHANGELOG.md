@@ -2,6 +2,7 @@
 
 ## 1.2 (unreleased)
 
+- Brightness, under Picture and sound and in the big menu: up brings out dark places without washing out the rest, down dims the picture. A game can keep its own.
 - Library: a save file next to a game, with exactly its name and ending in `.sav`, is imported the first time you play the game.
 - Game Boy Advance: BattleBots: Beyond the BattleBox no longer stays on a white screen. Writing to a cartridge's EEPROM save chip now takes the time it does on the console.
 - Game Boy Advance: the GBA Videos on 64 MB cartridges play: Shrek, Shrek 2, Shark Tale, Shrek + Shark Tale, and Disney Channel Collection Volume 2.

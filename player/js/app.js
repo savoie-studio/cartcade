@@ -49,7 +49,7 @@ const SAVE_INTERVAL_MS = 2000;
 // turned off (features.js), and favorites the library's games as favoriteId
 // names them.
 const DEFAULTS = {
-  filter: 'sharp', handheldFilter: '', integerScale: false, trimEdges: false,
+  filter: 'sharp', handheldFilter: '', integerScale: false, trimEdges: false, brightness: 100,
   lcdColors: {}, tvCable: 'off', ghosting: false, ownLook: {},
   audioFilter: 'off', volume: 0.8, muted: false, channelVolumes: {},
   slot: 1, mappings: {}, hotkeys: {}, panelOpen: true, overclock: 100,
@@ -83,6 +83,8 @@ function persist() {
 const enabled = id => isOn(id, settings.off);
 settings.fastSpeed = Math.max(FAST_MIN,
   Math.min(FAST_MAX, Math.round(settings.fastSpeed) || DEFAULTS.fastSpeed));
+settings.brightness = Math.max(50,
+  Math.min(200, Math.round(settings.brightness / 10) * 10 || DEFAULTS.brightness));
 
 const video = new Video($('screen'));
 const audio = new Audio();
@@ -1533,6 +1535,9 @@ function applyScreen() {
   video.integerScale = settings.integerScale && !drawing;
   video.lcdColors = lcd && box.checked ? lcd : null;
   video.trim = wired && settings.trimEdges;
+  video.brightness = settings.brightness / 100;
+  $('brightness').value = String(settings.brightness);
+  $('brightness-value').textContent = `${settings.brightness}%`;
   // The Virtual Boy's lights are as quick as they come, and the cores of the
   // Game & Watch and the Pokémon Mini do their own slow screens.
   video.ghosting = handheld && !['vb', 'gw', 'pm'].includes(id) && settings.ghosting;
@@ -2012,6 +2017,12 @@ function initSettingsUi() {
   const trim = $('trim-edges');
   trim.checked = settings.trimEdges;
   trim.onchange = () => { settings.trimEdges = trim.checked; persist(); applyScreen(); };
+
+  $('brightness').oninput = ev => {
+    settings.brightness = +ev.target.value;
+    persist();
+    applyScreen();
+  };
 
   const edges = $('nes-edges');
   edges.checked = settings.nesEdges;
@@ -3795,6 +3806,11 @@ function menuRows() {
   }
   if (!session || !session.handheld) preset(session ? 'Picture' : 'Picture, TV consoles', 'tv');
   if (!session || session.handheld) preset(session ? 'Picture' : 'Picture, handhelds', 'handheld');
+  rows.push({ label: 'Brightness', value: `${settings.brightness}%`, change: by => {
+    const range = $('brightness');
+    range.value = String(settings.brightness + by * 10);
+    range.dispatchEvent(new Event('input'));
+  } });
   rows.push({ label: 'Volume', value: settings.muted ? 'Muted' : `${$('volume').value}%`,
     change: by => {
       const box = $('volume');

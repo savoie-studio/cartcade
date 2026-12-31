@@ -11,7 +11,7 @@
 // core's id: the disk system's games go by 'nes').
 export const OWN_GROUPS = [
   { id: 'picture', name: 'Picture', keys: ['filter', 'handheldFilter', 'tvCable', 'ghosting',
-    'integerScale', 'trimEdges', 'ownLook', 'lcdColors'],
+    'integerScale', 'trimEdges', 'brightness', 'ownLook', 'lcdColors'],
     systems: { nes: ['nesEdges'], vb: ['vbView', 'vbColor'], gw: ['gwView'] } },
   { id: 'sound', name: 'Sound', keys: ['audioFilter', 'channelVolumes'] },
   { id: 'speed', name: 'Overclock and quicker controls', keys: ['overclock', 'runAhead'] },

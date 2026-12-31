@@ -40,6 +40,11 @@ export const LCD_COLORS = {
 };
 const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
+// "Brightness", 0.5 to 2 with 1 as the game made it. Up lifts dark parts most,
+// while black stays black and white stays white, so bright parts keep their
+// detail. Down dims everything alike, as a lamp turned down.
+export const brighter = (value, by) => (by > 1 ? value ** (1 / by) : value * by);
+
 const VERTEX = `#version 300 es
 in vec2 aPos;
 uniform float uDown;   // -1 on the screen, whose rows go up; 1 into a texture
@@ -60,6 +65,14 @@ uniform vec2 uOut;   // output size in device pixels
 uniform mat3 uColor; // LCD color correction (identity when off)
 vec3 tex(vec2 uv) { return clamp(uColor * texture(uTex, uv).rgb, 0.0, 1.0); }
 `;
+// Around a filter: the same as `brighter`, last of all.
+const BRIGHTNESS = `
+uniform float uBright;
+void main() {
+  picture();
+  if (uBright > 1.0) outColor.rgb = pow(outColor.rgb, vec3(1.0 / uBright));
+  else outColor.rgb *= uBright;
+}`;
 
 // Pixels with sharp edges at any size: a dot of the screen shows the pixels
 // it covers, each by its share. A dot covers at most two in each direction,
@@ -74,17 +87,18 @@ vec3 sharp(vec2 uv) {
   return tex((edge + clamp((at - edge) / size, -0.5, 0.5)) / uFine);
 }`;
 
+// The filters. Each one's picture() sets outColor.
 const SHADERS = {
   sharp: SHARP + `
-void main() { outColor = vec4(sharp(vUv), 1.0); }`,
+void picture() { outColor = vec4(sharp(vUv), 1.0); }`,
 
   // The texture's own blending, from each pixel to the next.
   smooth: `
-void main() { outColor = vec4(tex(vUv), 1.0); }`,
+void picture() { outColor = vec4(tex(vUv), 1.0); }`,
 
   // Darker between the lines, and a little brighter overall to make up for it.
   scanlines: SHARP + `
-void main() {
+void picture() {
   vec3 c = sharp(vUv);
   float f = fract(vUv.y * uSrc.y);
   float line = 0.62 + 0.38 * sin(3.14159265 * f);
@@ -93,7 +107,7 @@ void main() {
 
   // A handheld's grid: a thin dark line around each pixel.
   lcd: SHARP + `
-void main() {
+void picture() {
   // The Super Nintendo's and Nintendo 64's pictures come with their dots
   // doubled across: one cell for each two.
   vec2 cells = uSrc * vec2(uSrc.x > uSrc.y * 1.9 ? 0.5 : 1.0, 1.0);
@@ -121,7 +135,7 @@ vec3 beam(vec3 c, float away) {
   vec3 width = 0.2 + 0.12 * sqrt(c);
   return c * exp(-0.5 * away * away / (width * width)) * 0.4 / width;
 }
-void main() {
+void picture() {
   vec2 p = vUv * 2.0 - 1.0;                    // from the middle, -1 to 1
   p += p * p.yx * p.yx * vec2(0.03, 0.04);
   vec2 inside = (1.0 - abs(p)) * uOut * 0.5;   // dots to the glass's edge
@@ -244,6 +258,7 @@ export class Video {
     this.lcdColors = null;  // a key of LCD_COLORS while correction is on
     this.cable = null;      // { kind: 'svideo' or 'composite', system }
     this.ghosting = false;
+    this.brightness = 1;    // see `brighter`
     this.crop = null;       // { left, right, top, bottom }: source pixels not shown
     this.src = { width: 0, height: 0 };
     this.gl = canvas.getContext('webgl2',
@@ -258,7 +273,7 @@ export class Video {
     const gl = this.gl;
     this.programs = {};
     for (const [name, body] of Object.entries(SHADERS))
-      this.programs[name] = this.#program(HEADER + body);
+      this.programs[name] = this.#program(HEADER + body + BRIGHTNESS);
     this.cableProgram = this.#program(HEADER + CABLE);
     this.ghostProgram = this.#program(HEADER + GHOST);
     const w = cableWeights();
@@ -365,7 +380,7 @@ export class Video {
       throw new Error('Shader link: ' + gl.getProgramInfoLog(p));
     const u = name => gl.getUniformLocation(p, name);
     return Object.fromEntries([['p', p], ...['uTex', 'uSrc', 'uFine', 'uOut', 'uColor', 'uDown',
-        'uWeights', 'uTurns', 'uPhase', 'uOneWire', 'uBefore', 'uShown']
+        'uWeights', 'uTurns', 'uPhase', 'uOneWire', 'uBefore', 'uShown', 'uBright']
         .map(n => [n, u(n)])]);
   }
 
@@ -478,12 +493,13 @@ export class Video {
     gl.uniform2f(prog.uSrc, frame.width, frame.height);
     gl.uniform2f(prog.uFine, picture.w, picture.h);
     gl.uniform2f(prog.uOut, L.w, L.h);
+    gl.uniform1f(prog.uBright, this.brightness);
     // Rows as written above, so let WebGL transpose into column order.
     gl.uniformMatrix3fv(prog.uColor, true, LCD_COLORS[this.lcdColors] || IDENTITY);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
-  // The plain way, without WebGL2: sharp or smooth, no other filters.
+  // The plain way, without WebGL2: sharp or smooth, and brightness.
   #draw2d(frame) {
     const L = this.#layout();
     if (!this.scratch || this.scratch.width !== frame.width ||
@@ -500,6 +516,11 @@ export class Video {
     for (let y = 0; y < frame.height; y++)
       this.image.data.set(frame.data.subarray(y * frame.pitch, y * frame.pitch + frame.width * 4),
         y * frame.width * 4);
+    if (this.brightness !== 1) {
+      const to = Uint8Array.from({ length: 256 },
+        (_, v) => Math.round(brighter(v / 255, this.brightness) * 255)), { data } = this.image;
+      for (let i = 0; i < data.length; i++) if (i % 4 !== 3) data[i] = to[data[i]];
+    }
     this.scratchCtx.putImageData(this.image, 0, 0);
     this.ctx.fillStyle = '#000';
     this.ctx.fillRect(0, 0, L.cw, L.ch);
