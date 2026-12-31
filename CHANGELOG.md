@@ -3,6 +3,7 @@
 ## Next version
 
 - Game Boy Advance: BattleBots: Beyond the BattleBox no longer stays on a white screen. Writing to a cartridge's EEPROM save chip now takes the time it does on the console.
+- Nintendo 64: Dezaemon 3D keeps its saves. Its cartridge has three times the usual save memory.
 
 ## 1.1 (29 December 2026)
 

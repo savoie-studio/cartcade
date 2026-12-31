@@ -237,6 +237,7 @@ nintendo_64() {
   echo "== Nintendo 64: test cartridge, core contract and cheats"
   node tests/n64_synthetic_rom.mjs
   node tests/n64_gbpak.mjs
+  node tests/n64_save.mjs
   node tests/n64_sound.mjs
   node tests/n64_draw.mjs
   node tests/n64_overclock.mjs

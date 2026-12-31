@@ -19,6 +19,7 @@ static const char
     codes_eeprom_16k[] = "B7 GT FU CW CZ D6 DO D2 3D MX GC IM NB MV M8 EV PP UB PD RZ R7 EP YS";
 static const char codes_sram[] = "TE VB B5 RE FZ SI G6 GP YW HY IB PS PA P4 J5 P6 PE JG ZL KG MF "
                                  "RI UT UM OB PM A2 VP WL W2 WX AL";
+static const char codes_sram_96k[] = "DZ";       /* Dezaemon 3D: three chips' worth */
 static const char codes_flash[] = "CC DA AF JF KJ ZS M6 CK MQ PN PF PO P3 RH SQ T9 W4 DP";
 
 /* Whether a game's two letters are in a list. */
@@ -30,7 +31,7 @@ static u32 listed(const char *list, u32 a, u32 b) {
 void cart_find_save(void) {
     u32 a = rom[0x3C ^ 3], b = rom[0x3D ^ 3];
     cart_eeprom = listed(codes_eeprom_4k, a, b) ? 512 : listed(codes_eeprom_16k, a, b) ? 2048 : 0;
-    cart_sram = listed(codes_sram, a, b) ? 0x8000 : 0;
+    cart_sram = listed(codes_sram, a, b) ? 0x8000 : listed(codes_sram_96k, a, b) ? 0x18000 : 0;
     cart_flash = listed(codes_flash, a, b) ? 0x20000 : 0;
 }
 u32 cart_save_size(void) { return cart_eeprom + cart_sram + cart_flash; }
@@ -233,13 +234,29 @@ u32 pif_run(void) {
 enum { FLASH_READ, FLASH_STATUS, FLASH_ERASE, FLASH_WRITE };
 #define FLASH_ID 0x1111800100C2001Eull
 
+/* Where an address is in the SRAM. The 96 KB kind is three parts of 32 KB,
+ * 40000h apart; past the third there is nothing, given as cart_sram. */
+static u32 sram_at(u32 a) {
+    u32 part = cart_sram > 0x8000 ? (a >> 18) & 3 : 0;
+    return part < 3 ? part * 0x8000 + (a & 0x7FFF) : cart_sram;
+}
+static u8 sram_get(u32 a) {
+    u32 at = sram_at(a);
+    return at < cart_sram ? g.save[at] : 0;
+}
+static void sram_put(u32 a, u8 v) {
+    u32 at = sram_at(a);
+    if (at < cart_sram) g.save[at] = v;
+}
+
 /* The CPU reading the save chip directly. FlashRAM gives its status. */
 u32 cart_read(u32 a) {
     if (a >= 0x08000000u && cart_flash)
         return (a & 4) ? (u32)g.flash_status : (u32)(g.flash_status >> 32);
     if (a >= 0x08000000u && cart_sram) {
-        const u8 *p = g.save + (a & 0x7FFC);
-        return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3];
+        a &= ~3u;
+        return (u32)sram_get(a) << 24 | (u32)sram_get(a + 1) << 16
+            | (u32)sram_get(a + 2) << 8 | sram_get(a + 3);
     }
     return (a & 0xFFFF) << 16 | (a & 0xFFFF);
 }
@@ -249,11 +266,7 @@ void cart_write(u32 a, u32 v) {
     u32 i;
     if (a < 0x08000000u) return;
     if (cart_sram) {
-        u8 *p = g.save + (a & 0x7FFC);
-        p[0] = (u8)(v >> 24);
-        p[1] = (u8)(v >> 16);
-        p[2] = (u8)(v >> 8);
-        p[3] = (u8)v;
+        for (i = 0; i < 4; i++) sram_put((a & ~3u) + i, (u8)(v >> (24 - 8 * i)));
         return;
     }
     if (!cart_flash || (a & 0x1FFFF) != 0x10000) return;
@@ -297,7 +310,7 @@ void save_dma_read(u32 cart, u32 dram, u32 len) {
         return;
     }
     if (cart_sram)
-        for (i = 0; i < len; i++) RAM8((dram + i) & (N64_RAM - 1)) = g.save[(a + i) & 0x7FFF];
+        for (i = 0; i < len; i++) RAM8((dram + i) & (N64_RAM - 1)) = sram_get(a + i);
 }
 
 /* The other way. Flash takes it as the page to program next. */
@@ -309,5 +322,5 @@ void save_dma_write(u32 cart, u32 dram, u32 len) {
         return;
     }
     if (cart_sram)
-        for (i = 0; i < len; i++) g.save[(a + i) & 0x7FFF] = RAM8((dram + i) & (N64_RAM - 1));
+        for (i = 0; i < len; i++) sram_put(a + i, RAM8((dram + i) & (N64_RAM - 1)));
 }
