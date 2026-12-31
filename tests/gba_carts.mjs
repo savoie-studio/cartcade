@@ -1,6 +1,6 @@
-// Two kinds of Game Boy Advance cartridge that answer in their own way:
-// Vast Fame's, with a lock on the save memory, and programs that print on
-// Nintendo's development cartridge.   node tests/gba_carts.mjs
+// Game Boy Advance cartridges that answer in their own way: Vast Fame's,
+// with a lock on the save memory; programs that print on Nintendo's
+// development cartridge; and EEPROM saves, which take time to write.   node tests/gba_carts.mjs
 import { readFileSync } from 'node:fs';
 import { Core } from '../player/js/core.js';
 const module = new WebAssembly.Module(readFileSync(new URL('../player/cores/gba.wasm',
@@ -70,5 +70,25 @@ const mode = m => [...key(0x99, 2, 5, 2, 3), [0xFFFE, m], ...key(0x99, 3, 0x62, 
     'printing on a development cartridge returns at once', 'nothing there');
   check(plain.gba_debug_peek16(0x09FE209C) === 0x104E, 'other cartridges show the address there',
     plain.gba_debug_peek16(0x09FE209C).toString(16));
+}
+{
+  // Writes block 5 of an EEPROM a bit at a time, then times how long it is busy.
+  const data = [0xB1, 2, 3, 4, 5, 6, 7, 0x8D];
+  const bits = (v, n) => [...v.toString(2).padStart(n, '0')].map(Number);
+  const core = start([], (rom, view) => {
+    rom.set(new TextEncoder().encode('EEPROM_V120'), 0x1000);
+    rom.set([1, 0, ...bits(5, 14), ...data.flatMap(v => bits(v, 8)), 0], 0x300);
+    [ // r0 = the bits, r1 = the EEPROM, r4 = how many
+      0xE28F00F8, 0xE3A0140D, 0xE3A04051,
+      0xE4D02001, 0xE1C120B0, 0xE2544001, 0x1AFFFFFB,         // strh each
+      0xE3A05404, 0xE3A06881, 0xE5856100,                     // timer 0, one step in 64 cycles
+      0xE1D120B0, 0xE3120001, 0x0AFFFFFC,                     // until the EEPROM reads 1
+      0xE5956100, 0xE3A07402, 0xE5876000, 0xEAFFFFFE,         // the timer to $02000000
+    ].forEach((w, i) => view.setUint32(0x200 + i * 4, w, true));
+  });
+  const time = core.e.gba_debug_peek16(0x02000000) * 64;
+  check(time > 108000 && time < 108800, 'an EEPROM takes 6.5 ms to store a block', time);
+  check(data.every((v, i) => save(core)[40 + i] === v), 'and the block is stored',
+    save(core).slice(40, 48));
 }
 process.exit(failures ? 1 : 0);

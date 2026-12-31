@@ -5,7 +5,7 @@ Written from scratch for Cartcade. It's freestanding C with no C library, built 
 ## What it runs
 
 - **BIOS:** optional. Without a BIOS file, the core starts the game directly, in the state the BIOS leaves behind, and handles the BIOS calls itself (`gba_bios.c`). A jump to the reset vector restarts the game. With the user's own 16 KiB BIOS file, loaded in the player's BIOS panel, the game starts through the console's boot screen and the BIOS's own code runs. A save state records which BIOS it was made with, or none, and is refused under a different one.
-- **Game saves:** the save type is found by searching the game file for the library tag that Nintendo's SDK puts there (`SRAM_V`, `FLASH_V`, `FLASH512_V`, `FLASH1M_V`, `EEPROM_V`). SRAM is 32 KiB, Flash is 64 or 128 KiB, and EEPROM is always 8 KiB here: a game with the 512-byte chip uses the first 512 bytes. The EEPROM chip size is taken from the first transfer the game makes.
+- **Game saves:** the save type is found by searching the game file for the library tag that Nintendo's SDK puts there (`SRAM_V`, `FLASH_V`, `FLASH512_V`, `FLASH1M_V`, `EEPROM_V`). SRAM is 32 KiB, Flash is 64 or 128 KiB, and EEPROM is always 8 KiB here: a game with the 512-byte chip uses the first 512 bytes. The EEPROM chip size is taken from the first transfer the game makes, and storing a block takes 6.5 ms, as on the chip.
 - **Sound:** 6 channels (Pulse 1, Pulse 2, Wave, Noise, Direct A, Direct B), each with its own volume control in the player, filtered to 48 kHz so that high notes leave no false tones (`cores/common/emu_sound.h`). The mix follows GBATEK: a Direct channel can fill the mixer's 10 bits, each of the others a quarter, and what doesn't fit is cut off.
 - **Cartridge clock and light sensor** (`gba_gpio.c`): the S-3511 real-time clock, and Boktai's solar sensor, on the cartridge port at 0x080000C4. Turned on by game code for Pokémon Ruby, Sapphire and Emerald, Boktai 1 to 3, Rockman EXE 4.5 and Sennen Kazoku. The clock counts emulated time, so play stays repeatable; a new clock starts at 1 January 2000, 00:00, and the game can set it. Its 16 bytes (the time, the control register, then `RTC1`) follow the game's own save data, so the save file is 16 bytes larger than the game's data alone. The sensor's light level is set by the player (`emu_set_light`).
 - **Motion and rumble:** the tilt sensor of Yoshi Topsy-Turvy and Koro Koro Puzzle, and the gyro sensor and motor of WarioWare: Twisted!, and Drill Dozer's motor. The player gives the motion (`emu_set_tilt`) and plays the rumble.
@@ -78,7 +78,7 @@ A run of `tests/game_smoke.mjs` over 594 Game Boy Advance games (December 2026, 
 
 - **Most games:** 535 had no flags in the last run.
 - **Flagged, but showing a picture:** nearly all of the rest were caught on a black frame during a fade, or were still in a silent intro at 30 seconds. Each one showed a picture during a 60-second run, and the silent ones checked played sound within 60 seconds.
-- **Fixed during the runs:** seven core bugs, and two missing features (the cartridge clock and mosaic).
+- **Fixed during the runs:** eight core bugs, and two missing features (the cartridge clock and mosaic).
 
 | Bug | Games it fixed |
 |---|---|
@@ -88,6 +88,7 @@ A run of `tests/game_smoke.mjs` over 594 Game Boy Advance games (December 2026, 
 | A jump to address 0 (the reset vector) ran into empty memory. It now restarts the game, as the BIOS reset code does | Prince of Persia (then restarting instead of locking up) |
 | A word read or write at an address that isn't a multiple of 4 used the halfwords at the address and the address + 2, not the word that contains the address, in cartridge, palette, video and sprite memory. A misaligned `ldr` in the game's animation engine read a frame count of 15 instead of 2 | Prince of Persia - The Sands of Time |
 | The decompression calls took data from 0xFFFFFFFF, a table's end marker, and filled RAM with open-bus garbage. Like the BIOS, they now do nothing when the start or end of the source (start plus the length in its header) lies in the BIOS area | Riviera - The Promised Land |
+| An EEPROM write was finished at once. The game holds its music back during a write, so the first V-Blank fell between two writes and ran the music before it was set up | BattleBots - Beyond the BattleBox |
 | The clock games ran without a clock | Pokémon Ruby, Sapphire and Emerald (no dead-battery message), Boktai |
 
 These showed nothing for longest:

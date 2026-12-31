@@ -1,5 +1,9 @@
 # What's new
 
+## Next version
+
+- Game Boy Advance: BattleBots: Beyond the BattleBox no longer stays on a white screen. Writing to a cartridge's EEPROM save chip now takes the time it does on the console.
+
 ## 1.1 (29 December 2026)
 
 - A new name: Cartcade, which was MULTI_EMU. Saves, save states and settings in the browser stay where they were, and older backups can still be imported. The single file is now `dist/cartcade.html`.

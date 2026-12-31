@@ -386,7 +386,8 @@ EMU_EXPORT s32 emu_state_load(u32 size) {
     if (rc) return rc;
     /* Values used as array indexes or sizes must be in range. */
     if (s->save_type != cart_save_type || s->flash_bank > 1 || s->eeprom_state > 4
-        || s->eeprom_addr > 0x80000400u || s->vcount >= GBA_LINES
+        || s->eeprom_addr > 0x80000400u
+        || s->eeprom_busy > 2 * EEPROM_STORE || s->vcount >= GBA_LINES
         || s->line_cycle >= GBA_LINE_CYCLES || s->apu.w_bank > 1 || s->apu.w_pos >= 64
         || s->apu.fs_step > 7 || s->apu.n_divisor > 7 || s->gpio_features != cart_gpio
         || s->rtc_step > 2 || s->rtc_bits_read > 7 || s->rtc_count > 7 || s->rtc_index > 7)

@@ -141,6 +141,7 @@ static void advance(u32 n) {
     ppu_run(n);
     apu_owed += n;
     gpio_run(n);
+    g.eeprom_busy = g.eeprom_busy > n ? g.eeprom_busy - n : 0;
     g.cycles_run += n;
     g.if_ |= raised;
 }
@@ -824,6 +825,7 @@ static void eeprom_write(u32 bit) {
             g.eeprom_addr = block;
         } else {
             for (i = 0; i < 8; i++) g.save[block * 8 + i] = (u8)(g.eeprom_buffer >> (56 - i * 8));
+            g.eeprom_busy = EEPROM_STORE + due;     /* the time due hasn't been counted off yet */
             g.eeprom_state = 0;
         }
         g.eeprom_buffer = 0;
@@ -835,9 +837,12 @@ static void eeprom_write(u32 bit) {
     }
 }
 
-/* Four bits of nothing, then the block's 64, highest first. */
+/* Four bits of nothing, then the block's 64, highest first. Otherwise 1 for
+ * ready, or 0 while it stores a block. Games wait for that, and BattleBots
+ * counts on it: it holds its music back during a write, and would crash if
+ * the first V-Blank came between two of them. */
 static u32 eeprom_read(void) {
-    if (g.eeprom_state != 4) return 1;   /* ready */
+    if (g.eeprom_state != 4) return g.eeprom_busy <= due;
     {
         u32 pos = g.eeprom_read_pos++, bit = 0;
         if (pos >= 4) {

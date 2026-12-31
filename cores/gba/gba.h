@@ -169,6 +169,7 @@ typedef struct GBA {
     u32 eeprom_state, eeprom_count, eeprom_addr;
     u64 eeprom_buffer;
     u32 eeprom_read_pos;    /* bit position while a read is answered */
+    u32 eeprom_busy;        /* cycles left of storing the last block written */
 
     /* Cartridge port (gba_gpio.c) */
     u32 gpio_features;      /* GPIO_*: what the cartridge has */
@@ -195,6 +196,9 @@ extern u32 gba_bios_real;      /* 1: a BIOS file is loaded; 0: the built-in repl
 extern s16 gba_audio[GBA_AUDIO_MAX * 2];
 extern u32 gba_audio_frames;
 extern u16 gba_channel_volume[6];
+
+/* An EEPROM takes about 6.5 ms to store a block (GBATEK). */
+#define EEPROM_STORE 108368u
 
 /* gba_cpu.c */
 void cpu_reset(u32 skip_bios);
