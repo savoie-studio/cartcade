@@ -1,6 +1,6 @@
 # What's new
 
-## 1.2 (unreleased)
+## 1.2 (31 December 2026)
 
 - Brightness, under Picture and sound and in the big menu: up brings out dark places without washing out the rest, down dims the picture. A game can keep its own.
 - Nintendo 64: Stretch to 16:9, under Picture and sound, for games with a widescreen mode of their own, such as Donkey Kong 64. It is remembered for each game.
