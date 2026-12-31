@@ -8,7 +8,8 @@
 import { writeZip } from '../player/js/backup.js';
 import assert from 'node:assert/strict';
 import { artIndex, findPicture } from '../player/js/art.js';
-import { scan, pictures, listPicked, listEntry, splitName } from '../player/js/library.js';
+import { scan, pictures, listPicked, listEntry, saveNameOf,
+  splitName } from '../player/js/library.js';
 
 // Files with just enough of a header: a Game Boy game with this Color flag,
 // and the rest.
@@ -49,6 +50,8 @@ const files = [
   ['Lib/nes/._Hero (USA).nes', new Uint8Array(206)],
   ['Lib/__MACOSX/nes/Hero (USA).nes', nes],
   ['Lib/nes/notes.txt', new Uint8Array(10)],
+  ['Lib/nes/Hero (USA).sav', new Uint8Array(8192)],
+  ['Lib/nes/._Hero (USA).sav', new Uint8Array(206)],
   ['Lib/gb/Damaged.gb', new Uint8Array(0x8000)],
   ['Lib/snes/Tiny.smc', new Uint8Array(100)],
   // Box art, and what is not: a game in its folder, a picture elsewhere.
@@ -103,6 +106,12 @@ if (gotDrop !== want) {
   console.log(`FAIL dropped folder\n--- got\n${gotDrop}\n--- want\n${want}`);
   bad++;
 }
+// Save files are kept at hand for the games, and aren't games themselves.
+for (const listed of [listPicked(files), await listEntry(entryTree())])
+  assert.deepEqual(listed.map(it => it.path).filter(p => p.endsWith('.sav')),
+    ['nes/Hero (USA).sav']);
+assert.equal(saveNameOf('Hero (USA) (v1.1).nes'), 'Hero (USA) (v1.1).sav');
+
 // Box art is found by the game's name, beside the game, and by nothing else.
 assert.deepEqual(pictures(listPicked(files)), ['snes/boxart/Super (USA).png']);
 assert.deepEqual(pictures(await listEntry(entryTree())), ['snes/boxart/Super (USA).png']);

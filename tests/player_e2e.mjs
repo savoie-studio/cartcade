@@ -1741,6 +1741,84 @@ async function keptChecks(send) {
   return results;
 }
 
+// A save file beside a library game, with exactly its name, is taken the
+// first time the game is played. Once with a folder from the disk, which
+// Chrome gives a handle for, and once with the files of a picked folder.
+async function saveFileChecks(send) {
+  const rom = samples().find(s => s.name === 'gb-mbc3-clock').rom, results = [];
+  const game = n => rom.map((v, i) => i === 0x7FF0 ? n : [0xCE, 0xED, 0x66][i - 0x104] ?? v);
+  const save = n => new Uint8Array(200).fill(n);
+  const files = { 'One.gb': game(1), 'One.sav': save(0x51), 'Two.gb': game(2),
+    'Two (USA).sav': save(0x52), 'Three.gb': game(3), 'Three.sav': new Uint8Array(1 << 20) };
+  const dir = mkdtempSync(join(tmpdir(), 'cartcade-saves-')), folder = join(dir, 'With saves');
+  mkdirSync(join(folder, 'gb'), { recursive: true });
+  for (const [name, bytes] of Object.entries(files)) writeFileSync(join(folder, 'gb', name), bytes);
+  const tools = `
+    const want = (what, ok) => { if (!ok) throw new Error(what); };
+    const play = async title => {
+      if ($('library').hidden) $('library-toggle').click();
+      await sleep(200);
+      const li = [...$('lib-list').children].find(l =>
+        l.querySelector('.t')?.textContent === title);
+      want('no ' + title, li);
+      li.querySelector('.t').closest('button').click(); await sleep(1200);
+      return $('status').textContent;
+    };
+    // The first bytes of every stored save.
+    const stored = async () => {
+      const db = await new Promise(r => {
+        const q = indexedDB.open('multi-emu'); q.onsuccess = () => r(q.result);
+      });
+      const q = db.transaction('saves').objectStore('saves').getAll();
+      const all = await new Promise(r => { q.onsuccess = () => r(q.result); });
+      db.close();
+      return all.map(s => s.name + ':' + s.bytes[150]).sort().join();
+    };
+    const close = async () => { $('close-game').click(); await sleep(700); };`;
+  const check = async (label, body) => {
+    try { results.push([label, await inPage(send, tools + body) === true]); }
+    catch (err) { results.push([`${label}: ${err.message}`, false]); }
+  };
+  try {
+    await dropOn(send, 'stage', [folder]);
+    await check('a save file beside a game is imported the first time, and only then', `
+      $('mute').checked || $('mute').click();
+      want('listed', $('lib-list').children.length === 3);
+      const said = await play('One');
+      want('said ' + said, said.includes('Save imported from One.sav'));
+      want('stored ' + await stored(), await stored() === 'One.gb:81');
+      // Now the stored save counts, whatever the file holds.
+      await close();
+      const again = await play('One');
+      want('again ' + again, again.includes('restored') && !again.includes('imported'));
+      await close();
+      return true;`);
+    await check('one with another name is left alone, and one that is too long says so', `
+      const two = await play('Two');
+      want('two ' + two, !/sav/i.test(two)); await close();
+      const three = await play('Three');
+      want('three ' + three, three.includes('Three.sav wasn\\'t used') && $('close-game'));
+      await close();
+      want('stored ' + await stored(), !(await stored()).includes(':82'));
+      return true;`);
+    const picked = Object.entries({ 'Four.gb': game(4), 'Four.sav': save(0x54) })
+      .map(([name, b]) => [name, Buffer.from(b).toString('base64')]);
+    await check('a save file in a folder picked as files is imported too', `
+      const files = ${JSON.stringify(picked)}.map(([name, data]) => {
+        const f = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], name);
+        return Object.defineProperty(f, 'webkitRelativePath', { value: 'Picked/' + name });
+      });
+      Object.defineProperty($('lib-add-input'), 'files', { value: files, configurable: true });
+      $('lib-add-input').dispatchEvent(new Event('change')); await sleep(600);
+      const said = await play('Four');
+      want('said ' + said, said.includes('Save imported from Four.sav'));
+      want('stored ' + await stored(), (await stored()).includes('Four.gb:84'));
+      await close();
+      return true;`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  return results;
+}
+
 // Screenshots and clips: what is in the files, wherever they go. The question of
 // where to save is answered here with a file of the browser's own.
 async function captureChecks(send) {
@@ -2294,7 +2372,7 @@ async function pageChecks(send) {
 // are too short.
 const SECTIONS = [pageChecks, dropChecks, reopenChecks, backupChecks, clockChecks, extrasChecks,
   menuChecks, touchChecks, diskChecks, keptChecks,
-  captureChecks];
+  captureChecks, saveFileChecks];
 async function checkBuild(target) {
   const dir = target === 'dist' ? join(root, 'dist') : join(root, 'player');
   const page = target === 'dist' ? 'cartcade.html' : 'index.html';

@@ -60,6 +60,7 @@ What you save inside a game is kept in this browser, tied to that exact game fil
 
 Saves are `.sav` files.
 
+- **By itself:** a save file next to a game in a library folder, with exactly the game's name (`Game (USA).nes` and `Game (USA).sav`), is imported when you play the game and no save is stored for it yet. After that the stored save counts, and the file is never changed. A game opened as a single file can't do this: the browser doesn't show the player what is beside it.
 - A file shorter than the game needs is filled out with zeros. Other emulators make these for some small saves and for games with a clock.
 - A longer file is refused, and the message gives both sizes.
 - **Nintendo 64:** a save is the cartridge's own memory followed by the 32 KiB Controller Pak. Importing another emulator's `.eep`, `.sra`, `.fla` or `.mpk` replaces only that part.

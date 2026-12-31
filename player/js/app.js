@@ -27,7 +27,7 @@ import { LinkCable } from './link.js';
 import { Printer, drawPaper } from './printer.js';
 import { ART_FOLDER, artIndex, findPicture } from './art.js';
 import { KINDS, scan, pictures, listHandle, listPicked, listEntry, fileFromHandle,
-  splitName } from './library.js';
+  saveNameOf, splitName } from './library.js';
 import { parseCodes, writeCht, readCht, exampleCodes, GBA_FORMATS,
     CheatEngine, MemorySearch, SEARCH_TESTS, addressText, holdCode } from './cheats.js';
 
@@ -150,7 +150,7 @@ async function openFile(file, from = null, beside = null) {
     if (game.gw) game.gw.artwork = await beside?.(`artwork/${file.name}`) ?? null;
     if (!game.system.core) throw new Error(`${game.system.name} games aren't supported yet.`);
     if (!await allowGame(game)) return;
-    await startGame({ ...game, from });
+    await startGame({ ...game, from, saveFile: () => beside?.(saveNameOf(file.name)) });
   } catch (err) {
     fail(err);
   } finally {
@@ -160,8 +160,9 @@ async function openFile(file, from = null, beside = null) {
 
 // Starts a game: a new core with its BIOS, console and ROM, then the stored
 // save, then everything the settings and the panel have to add. The game before
-// it is closed only once this one has loaded.
-async function startGame({ name, bytes, system, from, gw = null }) {
+// it is closed only once this one has loaded. `saveFile` gives the save file
+// beside the game, if any, for a game with no save stored yet.
+async function startGame({ name, bytes, system, from, gw = null, saveFile = null }) {
   let core = await Core.create(system.core);
   const bios = await loadBios(core, system);
   core = bios.core;
@@ -189,7 +190,7 @@ async function startGame({ name, bytes, system, from, gw = null }) {
   }
 
   let lastSave = null, kept = null;
-  let saveNote = '', clockAt = Date.now(), saveUnread = false;
+  let saveNote = '', clockAt = Date.now(), saveUnread = false, imported = false;
   if (core.saveRamSize()) {
     try {
       const rec = kept = await saves.get(gameKey);
@@ -198,6 +199,14 @@ async function startGame({ name, bytes, system, from, gw = null }) {
         core.setSaveRam(fit.bytes);
         clockAt = rec.updated || clockAt;
         saveNote = 'Game save restored. ' + fit.note;
+      } else {
+        const own = await takeSaveFile(core, await saveFile?.());
+        if (own) saveNote = own.note;
+        if (own?.bytes) {
+          imported = true;
+          clockAt = own.clockAt;
+          kept = { bytes: own.bytes, updated: Date.now() };   // newer than any place kept
+        }
       }
     } catch (err) {
       const why = err.message.replace(/\.$/, '');
@@ -225,6 +234,7 @@ async function startGame({ name, bytes, system, from, gw = null }) {
   held = takeOwn(settings, record, core.info.system_id);
   showSettings();
   if (syncClock() >= 60) saveNote += 'Its clock caught up with the time since you last played. ';
+  if (imported) await flushSave(true);
   chooseScreen();
   showSaveWarning();
   applyScreen();
@@ -698,6 +708,23 @@ function startWithSave(core, bytes, length, fileDate) {
   core.setSaveRam(bytes);
   core.reset(true);
   return length < bytes.length - 4 ? Date.now() : made || fileDate || Date.now();
+}
+
+// Puts the save file found beside a game, if any, in its console. Returns
+// null without one, else a note, and the save with its clock's time if it
+// could be used. The game plays without one that can't be.
+async function takeSaveFile(core, file) {
+  if (!file?.size) return null;
+  try {
+    const given = new Uint8Array(await file.arrayBuffer());
+    const fit = core.hasPaks() ? fitN64Save(given, file.name, core)
+      : fitSave(given, core.saveRamSize());
+    const clockAt = startWithSave(core, fit.bytes, given.length, file.lastModified);
+    return { bytes: core.saveRam(), clockAt, note: `Save imported from ${file.name}. ${fit.note}` };
+  } catch (err) {
+    console.error(err);
+    return { note: `${file.name} wasn't used: ${err.message} ` };
+  }
 }
 
 const unsaved = () => !!session && (session.saveFailed || session.carts.some(c => c?.saveFailed));

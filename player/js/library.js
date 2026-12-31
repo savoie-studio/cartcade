@@ -42,10 +42,15 @@ function junk(name) {
 function candidate(name) {
   return !junk(name) && (extensionOf(name) in KIND_BY_EXT || extensionOf(name) === 'zip');
 }
-// Whether the library wants a file: a game, or a picture in a box art folder.
+// The save file that belongs to a game file: the same name, ending in .sav.
+export const saveNameOf = name => `${name.replace(/\.[^.]+$/, '')}.sav`;
+const isSave = name => !junk(name) && name.endsWith('.sav');
+
+// Whether the library wants a file: a game, a save that may belong to one, or
+// a picture in a box art folder.
 function wantedFile(path) {
   const name = path.split('/').pop();
-  return inArtFolder(path) ? isPicture(name) : candidate(name);
+  return inArtFolder(path) ? isPicture(name) : candidate(name) || isSave(name);
 }
 
 // The game kind of a file, from its header: null if it isn't a game the
@@ -124,7 +129,7 @@ async function identifyZip(file) {
 // be a function returning a promise of a File). Returns the games:
 // [{ path, name, kind, size }]. onProgress(done, total) after each.
 export async function scan(listed, onProgress = () => {}) {
-  const items = listed.filter(it => !inArtFolder(it.path));
+  const items = listed.filter(it => !inArtFolder(it.path) && !isSave(it.path.split('/').pop()));
   const games = [];
   let next = 0, done = 0;
   async function worker() {
