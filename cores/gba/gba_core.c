@@ -13,7 +13,7 @@
 
 GBA g;
 const u8 *gba_rom;
-u32 gba_rom_size, gba_rom_mask, cart_locked, cart_prints;
+u32 gba_rom_size, gba_rom_mask, cart_locked, cart_prints, cart_banked;
 u8 gba_bios[0x4000];
 u32 gba_bios_real;
 s16 gba_audio[GBA_AUDIO_MAX * 2];
@@ -24,6 +24,7 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  * changeable variable in cores/gba is listed here with the reason it isn't
  * machine state (read by tests/gba_state_coverage.py):
  *   gba_rom gba_rom_size gba_rom_mask rom_buf rom_hash cart_locked cart_prints
+ *   cart_banked
  *   normal_speed           the game file and facts derived from it at load
  *   gba_bios gba_bios_real bios_buf bios_sum sin_table
  *                          the BIOS (a file, or the built-in replacement);
@@ -64,7 +65,7 @@ u16 gba_channel_volume[6] = { 256, 256, 256, 256, 256, 256 };
  *   normal_speed gba_clock_held
  *   link_end link_until link_base frame_open link_busy link_from link_to
  *   link_due link_out link_seen
- *   cart_locked cart_prints gba_bios gba_bios_real bios_buf bios_sum sin_table
+ *   cart_locked cart_prints cart_banked gba_bios gba_bios_real bios_buf bios_sum sin_table
  *   cart_save_type cart_gpio gba_light gba_tilt_x gba_tilt_y gba_spin redraw_from
  *   loaded state_buf state_new state_max save_scratch pending_input
  *   gba_audio gba_audio_frames gba_channel_volume channel_names
@@ -152,6 +153,7 @@ static void power_on(void) {
     memset(g.save, 0xFF, sizeof g.save);
     g.save_type = cart_save_type;
     g.gpio_features = cart_gpio;
+    if (cart_banked) bank_reset();
     io_reset();
     apu_reset();
     if (gba_bios_real) {
@@ -172,6 +174,9 @@ EMU_EXPORT s32 emu_load_rom(u32 size) {
         return emu_fail(EMU_ERR_ROM, "The file is too small to be a Game Boy Advance game.");
     if (rom_buf[0xB2] != 0x96)
         return emu_fail(EMU_ERR_ROM, "This isn't a Game Boy Advance game (its header is missing).");
+    if (size > GBA_ROM_SPACE && !bank_ok(rom_buf))
+        return emu_fail(EMU_ERR_ROM, "The file is too large to be a Game Boy Advance game.");
+    cart_banked = size > GBA_ROM_SPACE;
     gba_rom = rom_buf;
     gba_rom_size = size;
     /* The Classic NES Series' 1 MiB chips repeat through the whole address
@@ -396,6 +401,9 @@ EMU_EXPORT s32 emu_state_load(u32 size) {
         if (s->apu.sq[i].duty > 3 || s->apu.sq[i].duty_pos > 7 || s->apu.fifo_read[i] > 31
             || s->apu.fifo_count[i] > 32)
             return emu_fail(EMU_ERR_STATE, "Save state is damaged.");
+    for (i = 0; i < 16; i++)
+        if (cart_banked && s->bank_from[i] != 1 && (s->bank_from[i] & ~(GBA_ROM_MAX - 512)))
+            return emu_fail(EMU_ERR_STATE, "Save state is damaged.");
     memcpy(&g, state_new, sizeof g);
     return EMU_OK;
 }
@@ -456,6 +464,7 @@ EMU_EXPORT u8 *emu_ram_find(u32 address) {
 
 EMU_EXPORT u32 emu_rom_patch(u32 address, u32 value, s32 compare) {
     u32 off = address & gba_rom_mask;
+    if (cart_banked) return 0;       /* an address there isn't one place in the ROM */
     if (!loaded || address < 0x08000000 || address >= 0x0E000000 || off >= gba_rom_size) return 0;
     if (compare >= 0 && gba_rom[off] != (u32)compare) return 0;
     return emu_patch_byte(rom_buf + off, value);

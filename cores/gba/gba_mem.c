@@ -1025,8 +1025,9 @@ static u32 rom_read16(u32 addr) {
     u32 off = addr & 0x01FFFFFE;
     if (is_eeprom(addr)) return eeprom_read();
     if (off < 0xCA && gpio_readable(addr)) return gpio_read16(addr);
-    off &= gba_rom_mask;
-    if (off + 1 < gba_rom_size) return (u32)gba_rom[off] | (u32)gba_rom[off + 1] << 8;
+    off = cart_banked ? bank_offset(off) : off & gba_rom_mask;
+    if (off < gba_rom_size && off + 1 < gba_rom_size)
+        return (u32)gba_rom[off] | (u32)gba_rom[off + 1] << 8;
     if (cart_locked) return lock_answer(addr & 0x1FFFFE);
     /* Nintendo's development cartridges let a program print through the end
      * of the address space. One left in (Diddy Kong Pilot) waits for its
@@ -1220,7 +1221,10 @@ void mem_write16(u32 addr, u32 v) {
         g.oam[o + 1] = (u8)(v >> 8);
         return;
     }
-    case 0x08: gpio_write16(addr, v); return;
+    case 0x08:
+        if (cart_banked) bank_write(addr, v);
+        else gpio_write16(addr, v);
+        return;
     case 0x0D: if (is_eeprom(addr)) eeprom_write(v); return;
     case 0x0E: case 0x0F: save_write8(addr, (v >> ((addr & 1) * 8)) & 0xFF); return;
     default: return;

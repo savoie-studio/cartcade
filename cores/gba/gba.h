@@ -20,7 +20,8 @@
 #define GBA_FRAME_CYCLES (GBA_LINE_CYCLES * GBA_LINES)   /* 280,896 */
 #define GBA_AUDIO_RATE 48000u
 #define GBA_AUDIO_MAX 2048               /* stereo frames per video frame, with margin */
-#define GBA_ROM_MAX (32u << 20)
+#define GBA_ROM_MAX (64u << 20)
+#define GBA_ROM_SPACE (32u << 20) /* what the console can see of it at once */
 #define GBA_SAVE_MAX 0x20000u
 
 /* Interrupt bits in IE and IF. */
@@ -181,6 +182,11 @@ typedef struct GBA {
     u32 gyro_sample, gyro_edge;
     u32 tilt_x, tilt_y, tilt_armed;
     u32 rumble_cycles;      /* the motor's time on in this frame */
+
+    /* A 64 MiB cartridge: its registers, and where in the ROM each 512 bytes
+     * of the first 8 KiB come from (bit 0: nothing is there) */
+    u16 bank_reg[8];
+    u32 bank_from[16];
 } GBA;
 
 extern GBA g;
@@ -189,6 +195,7 @@ extern GBA g;
 extern u8 gba_framebuffer[GBA_W * GBA_H * 4];
 extern const u8 *gba_rom;
 extern u32 gba_rom_size, gba_rom_mask;
+extern u32 cart_banked;        /* a cartridge larger than GBA_ROM_SPACE */
 /* a Vast Fame cartridge; a program that prints on a development cartridge */
 extern u32 cart_locked, cart_prints;
 extern u8 gba_bios[0x4000];
@@ -276,6 +283,15 @@ static inline u32 io32(u32 off) { return (u32)io16(off) | (u32)io16(off + 2) << 
 /* gba_gpio.c */
 u32 gpio_cart_features(const u8 *rom, u32 size);
 void gpio_run(u32 cycles);
+u32 bank_ok(const u8 *rom);
+void bank_reset(void);
+void bank_write(u32 addr, u32 v);
+/* Where in the ROM a cartridge address is, on a 64 MiB one; past the end of
+ * the ROM if nothing is there. */
+static inline u32 bank_offset(u32 off) {
+    u32 from = off < 0x2000 ? g.bank_from[off >> 9] : 1;
+    return from & 1 ? 0xFFFFFF00 : from + (off & 511);
+}
 extern u32 gba_clock_held;              /* the host keeps the clock (fast forward) */
 u32  gpio_advance_clock(u32 seconds);   /* 0 if the cartridge has no clock */
 u32 gpio_readable(u32 addr);

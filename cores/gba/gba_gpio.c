@@ -318,3 +318,51 @@ u32 gpio_write16(u32 addr, u32 v) {
     }
     return 1;
 }
+
+/* ------------------------------------------------- 64 MiB cartridges */
+
+/* Five GBA Videos are twice the size the console can see. Their "Matrix
+ * Memory" shows a few 512-byte blocks of the ROM at a time, below 0x08002000
+ * (the start of the ROM always stays). Its registers, seen as halfwords by
+ * the films' own programs:
+ *   0x08800184  where in the ROM (32 bits; the top four are flags)
+ *   0x08800188  the address to show it at (32 bits)
+ *   0x0880018C  how many blocks, up to 8
+ *   0x08800180  1 or 0x11: do it
+ * At power-on it does what three words of the ROM at 0x100 say, in the same
+ * order. */
+#define BANK_SOURCE (GBA_ROM_MAX - 512)
+
+static void bank_show(u32 from, u32 to, u32 count) {
+    u32 i, at = (to & 0x01FFFFFF) >> 9;
+    if (count > 8) count = 8;
+    for (i = 0; i < count; i++)
+        if (at + i >= 1 && at + i < 16) g.bank_from[at + i] = (from + i * 512) & BANK_SOURCE;
+}
+
+static u32 bank_word(const u8 *p) {
+    return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24;
+}
+
+/* Whether a ROM too large for the console has the words to start with. */
+u32 bank_ok(const u8 *rom) {
+    u32 to = bank_word(rom + 0x104), count = bank_word(rom + 0x108);
+    return bank_word(rom + 0x100) >> 28 == 1 && to >> 13 == 0x08000000 >> 13 && !(to & 511)
+        && count >= 1 && count <= 8;
+}
+
+void bank_reset(void) {
+    u32 i;
+    g.bank_from[0] = 0;
+    for (i = 1; i < 16; i++) g.bank_from[i] = 1;
+    bank_show(bank_word(gba_rom + 0x100), bank_word(gba_rom + 0x104), bank_word(gba_rom + 0x108));
+}
+
+void bank_write(u32 addr, u32 v) {
+    u32 i = (addr >> 1) & 7;
+    if ((addr & 0x01FFFFF0) != 0x00800180) return;
+    g.bank_reg[i] = (u16)v;
+    if (i == 0 && (v & 1))
+        bank_show(g.bank_reg[2] | (u32)g.bank_reg[3] << 16,
+            g.bank_reg[4] | (u32)g.bank_reg[5] << 16, g.bank_reg[6]);
+}

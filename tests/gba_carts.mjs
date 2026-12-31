@@ -1,6 +1,7 @@
 // Game Boy Advance cartridges that answer in their own way: Vast Fame's,
 // with a lock on the save memory; programs that print on Nintendo's
-// development cartridge; and EEPROM saves, which take time to write.   node tests/gba_carts.mjs
+// development cartridge; EEPROM saves, which take time to write; and those too
+// large for the console to see at once.   node tests/gba_carts.mjs
 import { readFileSync } from 'node:fs';
 import { Core } from '../player/js/core.js';
 const module = new WebAssembly.Module(readFileSync(new URL('../player/cores/gba.wasm',
@@ -90,5 +91,45 @@ const mode = m => [...key(0x99, 2, 5, 2, 3), [0xFFFE, m], ...key(0x99, 3, 0x62, 
   check(time > 108000 && time < 108800, 'an EEPROM takes 6.5 ms to store a block', time);
   check(data.every((v, i) => save(core)[40 + i] === v), 'and the block is stored',
     save(core).slice(40, 48));
+}
+{
+  // A 64 MB cartridge. Each 512 bytes start with their own number, and the
+  // program, in the first 512, makes a list of writes: address, value, bytes.
+  const large = (writes, first = [0x10000200, 0x08001000, 4], frames = 3) => {
+    const rom = new Uint8Array(64 << 20), view = new DataView(rom.buffer);
+    const code = (at, words) => words.forEach((w, i) => view.setUint32(at + i * 4, w, true));
+    for (let i = 1; i < rom.length / 512; i++) view.setUint32(i * 512, i, true);
+    code(0, [0xEA00004E]);                                     // b $140
+    rom[0xB2] = 0x96;
+    code(0x100, first);
+    code(0x140, [
+      0xE28F0018, 0xE8B0000E, 0xE3530000, 0x0AFFFFFE,          // each: r1, r2, r3; r3 = 0 ends
+      0xE3530004, 0x05812000, 0x11C120B0, 0xEAFFFFF8]);        // str or strh
+    code(0x160, [...writes.flat(), 0, 0, 0]);
+    const core = new Core(new WebAssembly.Instance(module, {}).exports);
+    core.loadRom(rom);
+    for (let f = 0; f < frames; f++) core.runFrame();
+    return core;
+  };
+  const block = (core, at) => core.e.gba_debug_peek16(at) | core.e.gba_debug_peek16(at + 2) << 16;
+  const blocks = (core) => [0x08001000, 0x08001200, 0x08001600, 0x08001800, 0x08001E00]
+    .map(a => block(core, a));
+  const is = (what, got, want) => check(`${got}` === `${want}`, what, got);
+  const R = 0x08800180;
+  const empty = [0x08001800, 0x08001E00].map(a => (a >> 1 & 0xFFFF) | (a + 2 >> 1 & 0xFFFF) << 16);
+  is('a 64 MB cartridge starts with what its header asks for', blocks(large([])),
+    [1, 2, 4, ...empty]);
+  const words = [[R + 4, 0x12100200, 4], [R + 8, 0x08001800, 4], [R + 12, 4, 4], [R, 0x11, 4]];
+  is('it shows blocks past 32 MB', blocks(large(words)), [1, 2, 4, 0x10801, 0x10804]);
+  const halves = [...words, [R + 8, 0x1000, 2], [R + 4, 0x13FFFC00, 4], [R + 12, 2, 2], [R, 1, 2]];
+  const core = large(halves), want = [0x1FFFE, 0x1FFFF, 4, 0x10801, 0x10804];
+  is('and takes halfwords', blocks(core), want);
+  is('its start stays', core.e.gba_debug_peek16(0x080000B2) & 0xFF, 0x96);
+  const twin = large(halves, undefined, 0);
+  twin.loadState(core.saveState());
+  is('save states keep what it shows', blocks(twin), want);
+  let message = '';
+  try { large([], [0, 0, 0]); } catch (e) { message = e.message; }
+  check(/too large/.test(message), 'another file that large is refused', message || 'it loaded');
 }
 process.exit(failures ? 1 : 0);

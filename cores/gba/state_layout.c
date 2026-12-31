@@ -2,7 +2,7 @@
 #include "../common/emu_common.h"
 
 static const char gba_now[] =
-    "529488\n"
+    "529568\n"
     "u4*16 0 cpu.r\n"
     "u4 64 cpu.cpsr\n"
     "u4*6 68 cpu.spsr\n"
@@ -221,7 +221,9 @@ static const char gba_now[] =
     "u4 529472 tilt_x\n"
     "u4 529476 tilt_y\n"
     "u4 529480 tilt_armed\n"
-    "u4 529484 rumble_cycles\n";
+    "u4 529484 rumble_cycles\n"
+    "u2*8 529488 bank_reg\n"
+    "u4*16 529504 bank_from\n";
 static const char gba_base[] =
     "528056\n"
     "u4*16 0 cpu.r\n"

@@ -836,7 +836,8 @@ static inline const u8 *code_at(u32 a) {
     u32 off = a & 0x01FFFFFF;
     if (a >> 24 == 3) return g.iwram + (a & 0x7FFF);
     if (a < 0x08000000 || a >= 0x0D000000 || off < 0x100
-        || (off &= gba_rom_mask) + 3 >= gba_rom_size)
+        || (off = cart_banked ? bank_offset(off) : off & gba_rom_mask) >= gba_rom_size
+        || off + 3 >= gba_rom_size)
         return 0;
     return gba_rom + off;
 }
