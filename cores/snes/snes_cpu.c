@@ -421,11 +421,8 @@ static void block_move(int step) {
     if (C.a--) C.pc = (u16)(C.pc - 3);
 }
 
-/* Runs one instruction. */
-static void run_op(void) {
-    u32 op;
-    op = fetch();
-
+/* Runs one instruction, after its first byte was fetched. */
+static void run_op(u32 op) {
     /* Group one: ORA AND EOR ADC STA LDA CMP SBC (and BIT #). */
     switch (op & 0x1F) {
     case 0x01: group1(op >> 5, am_ind_x()); return;
@@ -816,6 +813,7 @@ static u32 debug_trace[TRACE_LEN + 1];
 
 /* One step of the main CPU: a waiting DMA, an interrupt, or an instruction. */
 void cpu_step(void) {
+    u32 op, was_i;
     debug_trace[debug_trace[TRACE_LEN]++ & (TRACE_LEN - 1)] = (u32)C.p << 24 | (u32)C.pb << 16
         | C.pc;
     if (g.mdma_en) { dma_resume(); return; }
@@ -825,21 +823,32 @@ void cpu_step(void) {
         C.waiting = 0;
         io();
     }
-    if (C.int_delay) C.int_delay = 0;
+    if (C.int_delay & 1) C.int_delay = 0;
     else if (C.nmi_pending) {
-        C.nmi_pending = 0;
+        C.nmi_pending = C.int_delay = 0;
         io(); io();
         interrupt(0xFFEA, 0xFFFA, 0);
         return;
     }
-    else if (cpu_irq_line() && !(C.p & F_I)) {
+    else if (cpu_irq_line() && !((C.p ^ C.int_delay << 1) & F_I)) {
+        C.int_delay = 0;
         oc_irq();                       /* overclock: the handler at normal speed */
         io(); io();
         interrupt(0xFFEE, 0xFFFE, 0);
         return;
     }
+    C.int_delay = 0;
 
-    run_op();
+    was_i = C.p & F_I;
+    op = fetch();
+    run_op(op);
+    /* The CPU looks for interrupts just before an instruction's last cycle.
+     * CLI, SEI, PLP, REP and SEP change the I flag in that cycle, so the next
+     * look still goes by the old one: a handler that ends with CLI and RTI has
+     * returned before the next IRQ (Marko's Magic Football needs it). */
+    if ((op == 0x58 || op == 0x78 || op == 0x28 || op == 0xC2 || op == 0xE2)
+        && was_i != (C.p & F_I)) C.int_delay |= 2;
+    if (C.nmi_pending && !C.waiting && bus_nmi_late()) C.int_delay |= 1;
 }
 
 /* One SA-1 instruction, or its wait. Called from the main clock (tick),
@@ -862,7 +871,7 @@ void sa1_cpu_step(void) {
             io(); io();
             interrupt(0xFFEE, 0xFFFE, 0);
         } else {
-            run_op();
+            run_op(fetch());
         }
     }
     cp = was;

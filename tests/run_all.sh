@@ -193,6 +193,7 @@ game_boy_advance() {
   python3 tests/gba_state_coverage.py
   node tests/gba_repeat.mjs
   node tests/gba_carts.mjs
+  node tests/gba_sleep.mjs
 
   echo
   if [ -d "$GBAROMS" ]; then

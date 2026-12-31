@@ -6,8 +6,10 @@
 - Game Boy Advance: BattleBots: Beyond the BattleBox no longer stays on a white screen. Writing to a cartridge's EEPROM save chip now takes the time it does on the console.
 - Game Boy Advance: the GBA Videos on 64 MB cartridges play: Shrek, Shrek 2, Shark Tale, Shrek + Shark Tale, and Disney Channel Collection Volume 2.
 - Nintendo 64: Dezaemon 3D keeps its saves. Its cartridge has three times the usual save memory.
+- Game Boy Advance: Blades of Thunder plays without a BIOS file; it stayed on a black screen. The sleep mode of Spyro: Season of Ice and Cabbage Patch Kids: The Patch Puppy Rescue can be left again with a button. Rayman 3's sleep mode sleeps, instead of ending at once.
 - NES: four more kinds of cartridge play, those of Mappy Kids, Thunderbolt Fighting Plane, Hammerin' Harry 2, and the later releases of Exploding Fist, River City Basketball and River City Fighting Legend.
 - Super Nintendo: Trials of Mana no longer goes black after its opening, and SD Gundam GX asks for the chip file it needs, the DSP-3, and plays with it.
+- Super Nintendo: Football Fury, which stayed black, Marko's Magic Football, which crashed, and Super Soccer, which went black after its menu, play.
 
 ## 1.1 (29 December 2026)
 

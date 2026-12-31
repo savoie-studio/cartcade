@@ -28,6 +28,8 @@
 #define SNES_SRAM_MAX 0x20000u
 
 /* Points in a line, in master cycles. */
+#define NMI_AT 2u                   /* V-Blank's flag and NMI, on its first line */
+#define READ_EARLY 4u               /* a register is read this long before its cycle ends */
 #define H_REFRESH 536u              /* DRAM refresh: the CPU stops for 40 cycles */
 #define H_RENDER 1096u              /* dot 274: H-Blank starts */
 /* Dot 128: the line is drawn from the registers as they are then. A write
@@ -43,7 +45,8 @@ typedef struct Cpu {
     u8 pb, db, p, e;                /* p: N V M X D I Z C; e: emulation mode */
     u8 waiting, stopped;            /* WAI, STP */
     u8 nmi_pending;                 /* an NMI edge waits for the instruction to end */
-    u8 int_delay;                   /* interrupts aren't taken after this instruction */
+    u8 int_delay;                   /* bit 0: no interrupt after this instruction; bit 1:
+                                     * IRQs go by the other state of the I flag */
 } Cpu;
 
 typedef struct Dma {
@@ -319,6 +322,7 @@ extern u32 mouse_port, mouse_buttons;   /* 1 or 2, or 0 for no mouse */
 void timing_reset(void);
 void dma_resume(void);              /* a DMA that was paused when a frame ended */
 u32  cpu_irq_line(void);
+u32  bus_nmi_late(void);
 u8   bus_peek(u32 addr);
 u8  *bus_ram(u32 addr);              /* for cheats: RAM at an address, or 0 */
 u32  bus_rom_offset(u32 addr);      /* for cheats: ROM offset, or ~0 */

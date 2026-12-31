@@ -32,6 +32,7 @@
 #define IRQ_SERIAL 0x0080
 #define IRQ_DMA0   0x0100
 #define IRQ_KEYPAD 0x1000
+#define IRQ_CART   0x2000
 
 /* CPU modes (CPSR bits 0-4). */
 #define MODE_USR 0x10
@@ -59,7 +60,7 @@ typedef struct GBACpu {
     u32 spsr[BANK_COUNT];   /* spsr[BANK_USR] is unused */
     u32 bank_r13[BANK_COUNT], bank_r14[BANK_COUNT];
     u32 fiq_r8_12[5], usr_r8_12[5];
-    u32 halted;             /* 1: waiting for an interrupt */
+    u32 halted;             /* 1: waiting for an interrupt; 2: stopped, until a button */
     u32 intr_wait;          /* HLE IntrWait in progress: the flags it waits for, 0 if none */
     u32 last_bios_opcode;   /* what reads of the protected BIOS return */
     u32 pipe[2];            /* the next two opcodes, already fetched */
@@ -234,7 +235,8 @@ void wait_table(void);               /* the access times WAITCNT asks for */
 void loop_back(u32 at);              /* the CPU jumped back a little: is it waiting? */
 extern u32 loop_seen;                /* something happened that it can't be waiting through */
 void bus_sleep(void);                /* the CPU sleeps: on to the next event */
-void cpu_halt(void);
+void cpu_halt(u32 stop);
+u32  cpu_stop_over(void);
 u32  cpu_awake(void);                /* an enabled interrupt ends a halt */
 /* an interrupt has reached the CPU (more: that many cycles ago) */
 u32  cpu_irq_line(u32 more);

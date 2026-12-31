@@ -885,7 +885,7 @@ void cpu_step(void) {
     u32 addr, op, size, fetch_n, woke = 0;
     branched = 0;
     if (g.cpu.halted) {
-        if (!cpu_awake()) { bus_sleep(); return; }
+        if (!(g.cpu.halted == 2 ? cpu_stop_over() : cpu_awake())) { bus_sleep(); return; }
         g.cpu.halted = 0;
         /* one that arrives as the CPU wakes is up to two cycles too late for
          * it */

@@ -321,28 +321,36 @@ static void register_ram_reset(u32 flags) {
     }
 }
 
+/* In intr_wait: the game's r12 was kept (not so in states of older versions). */
+#define R12_KEPT 0x40000000u
+
 /* Sleeps until an interrupt handler has set one of the flags. */
 static void intr_wait(u32 discard, u32 flags) {
     u32 check = mem_read16(0x03007FF8);
     /* The real wait loop keeps 0x04000000 in r12, and some games' interrupt
-       handlers use it to set the flags (strh r0, [r12, #-8]). */
-    g.cpu.r[12] = 0x04000000;
+       handlers use it to set the flags (strh r0, [r12, #-8]). The game's own
+       r12 is kept where the BIOS puts it, on the supervisor stack, and comes
+       back at the end: Blades of Thunder counts its waits in it. */
+    u32 kept = ((g.cpu.cpsr & 0x1F) == MODE_SVC ? g.cpu.r[13] : g.cpu.bank_r13[BANK_SVC]) - 8;
     if (!g.cpu.intr_wait) {
         g.ime = 1;
         g.io[0x208] = 1;
         if (discard) mem_write16(0x03007FF8, check & ~flags);
         else if (check & flags) { mem_write16(0x03007FF8, check & ~(check & flags)); return; }
-        g.cpu.intr_wait = flags | 0x80000000u;
+        g.cpu.intr_wait = flags | 0x80000000u | R12_KEPT;
+        mem_write32(kept, g.cpu.r[12]);
+        g.cpu.r[12] = 0x04000000;
     } else {
         u32 hit = check & g.cpu.intr_wait & 0xFFFF;
         if (hit) {
             mem_write16(0x03007FF8, check & ~hit);
+            if (g.cpu.intr_wait & R12_KEPT) g.cpu.r[12] = mem_read32(kept);
             g.cpu.intr_wait = 0;
             return;
         }
     }
     /* Not yet: halt, and run this SWI again after the next interrupt. */
-    cpu_halt();
+    cpu_halt(0);
     cpu_repeat_instruction();
 }
 
@@ -359,7 +367,7 @@ void bios_hle_swi(u32 number) {
         break;
     }
     case 0x01: register_ram_reset(r[0]); break;
-    case 0x02: case 0x03: cpu_halt(); break;       /* Halt, Stop */
+    case 0x02: case 0x03: cpu_halt(number == 3); break;             /* Halt, Stop */
     case 0x04: intr_wait(r[0] & 1, r[1] & 0x3FFF); break;
     case 0x05: /* VBlankIntrWait */
         r[0] = 1;

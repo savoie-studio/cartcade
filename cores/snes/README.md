@@ -81,6 +81,8 @@ Each of the 22 still flagged was looked at, and 19 run properly:
 
 Fixed while working through the flags (17 December 2026):
 
+- The CPU looks for interrupts just before an instruction's last cycle. So one more instruction runs after CLI, PLP, REP or SEP lets IRQs in (Marko's Magic Football crashed without this), and after an NMI that comes in that last cycle, whose flag a read of $4210 in the same cycle still sees (Football Fury waits for that and stayed black).
+- The DMA registers start as $FF, not 0. Super Soccer switches on HDMA channels it never set up, and as zeros they darkened the screen.
 - An interrupt enabled by a write to $4200, or raised during a DMA started by a write to $420B, now waits one instruction, as on the console. Without this, War 2410, War 3010, WWF WrestleMania and Super Aleste hung in WAI, and Zool's NMI handler ran into the next NMI and overran its stack.
 - The two PPU chips have their own open bus: Natsume Championship Wrestling polls $213D and hung on the CPU's.
 - The sound CPU runs an instruction once its clock has reached the instruction's end, so a port it writes is seen at the right time. The Quintet sound driver (ActRaiser 2, Illusion of Gaia, Robotrek, Terranigma) reads a port three cycles after echoing a byte; before this its song data was corrupted and the games hung or were silent.

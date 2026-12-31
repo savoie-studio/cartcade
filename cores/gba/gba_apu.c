@@ -129,7 +129,7 @@ static void apu_run(u32 cycles) {
     static const u8 psg_shift[4] = { 2, 1, 0, 2 };
     u32 cnt_l = io16(0x80), cnt_h = io16(0x82), ch, n;
     s32 fifo_l = 0, fifo_r = 0;
-    if (!SOUND_ON) {
+    if (!SOUND_ON || g.cpu.halted == 2) {
         emu_sound_run(&A.out, cycles, mixed(0), mixed(0), GBA_CLOCK, GBA_AUDIO_RATE, out);
         return;
     }

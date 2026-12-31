@@ -335,10 +335,12 @@ void bus_sleep(void) {
     tick(n);
 }
 
-/* Halt: an interrupt that is already pending still takes the usual delay. */
-void cpu_halt(void) {
+/* Halt: an interrupt that is already pending still takes the usual delay.
+ * Stop is the console's sleep: no sound, and only a button (or the cable or
+ * the cartridge) ends it. */
+void cpu_halt(u32 stop) {
     loop_seen = 1;
-    g.cpu.halted = 1;
+    g.cpu.halted = stop ? 2 : 1;
     g.wake_hist = 0;
 }
 
@@ -354,6 +356,15 @@ void keypad_check(void) {
     if (!(cnt & 0x4000) || !mask) return;
     if (cnt & 0x8000) { if ((g.keys & mask) == mask) irq_raise(IRQ_KEYPAD); }
     else if (g.keys & mask) irq_raise(IRQ_KEYPAD);
+}
+
+/* Whether Stop ends. The buttons chosen in KEYCNT end it even with the
+ * keypad's interrupt switched off there: Spyro: Season of Ice and Cabbage
+ * Patch Kids sleep that way. */
+u32 cpu_stop_over(void) {
+    u32 cnt = io16(0x132), mask = cnt & 0x3FF, held = g.keys & mask;
+    if (g.ie & g.if_ & (IRQ_SERIAL | IRQ_KEYPAD | IRQ_CART)) return 1;
+    return (g.ie & IRQ_KEYPAD) && held && (!(cnt & 0x8000) || held == mask);
 }
 
 /* -------------------------------------------------------------- timers */
@@ -947,7 +958,7 @@ static void io_write16_now(u32 off, u32 v) {
         g.postflg |= (u8)(v & 1);
         g.io[0x300] = g.postflg;
         g.io[0x301] = (u8)(v >> 8);
-        cpu_halt();
+        cpu_halt(v & 0x8000);
         return;
     case 0x120: case 0x122: case 0x124: case 0x126: case 0x128: case 0x12A: case 0x134:
         v = link_write(off, v);
@@ -972,7 +983,7 @@ static void io_write8_now(u32 off, u32 v) {
     if (off >= 0x400) return;
     if (off == 0x300 || off == 0x301) {
         if (!pc_in_bios() && !bios_running) return;
-        if (off == 0x301) { g.io[0x301] = (u8)v; cpu_halt(); }
+        if (off == 0x301) { g.io[0x301] = (u8)v; cpu_halt(v & 0x80); }
         else { g.postflg |= (u8)(v & 1); g.io[0x300] = g.postflg; }
         return;
     }

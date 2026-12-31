@@ -523,6 +523,12 @@ void bus_skip(void) {
     tick(n < 6 ? 6 : n);
 }
 
+/* Whether V-Blank's NMI came after the instruction's last cycle began: the CPU
+ * looks for interrupts just before that cycle, so it runs one more
+ * instruction first. Football Fury waits for V-Blank by reading $4210, which
+ * its NMI handler clears, and gets on only through this. */
+u32 bus_nmi_late(void) { return g.v == vblank_line() && g.h < NMI_AT + cpu_cycle; }
+
 /* Called after a save state is loaded: the event position isn't saved. */
 void bus_after_load(void) { schedule(); }
 
@@ -640,7 +646,9 @@ static u8 io_read(u32 a) {
     if (a >= 0x3800 && a < 0x3900 && arm_on_board) return arm_read(a);
     switch (a) {
     case 0x4210: { /* RDNMI */
-        u8 v = (u8)(g.rdnmi | (g.mdr & 0x70) | 2);
+        u8 v = (u8)((g.mdr & 0x70) | 2);
+        if (g.v == vblank_line() && g.h < NMI_AT + READ_EARLY) return v;
+        v |= g.rdnmi;
         g.rdnmi = 0;
         return v;
     }

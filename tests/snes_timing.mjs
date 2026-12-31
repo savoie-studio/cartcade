@@ -8,6 +8,10 @@
 //     and 8 for each byte.
 //   - The sound CPU reads the ports to the main CPU half a cycle before its
 //     instruction ends: two loops that echo bytes to each other never miss one.
+//   - Interrupts are looked for before an instruction's last cycle, so one
+//     more instruction runs after CLI, and a loop that waits for V-Blank's
+//     flag sees it now and then although the NMI handler clears it.
+//   - The DMA registers start as all ones.
 //
 // Usage: node tests/snes_timing.mjs [core.wasm]
 import { setFlagsFromString } from 'node:v8';
@@ -32,7 +36,7 @@ const poke = (a, v) => [...lda(v), ...sta(a)];
 const nops = n => Array(n).fill(0xEA);
 
 /** Runs 65C816 code (native mode, 8-bit registers) and returns battery RAM. */
-function run(code, { frames = 6, data = [] } = {}) {
+function run(code, { frames = 6, data = [], vector } = {}) {
   const rom = new Uint8Array(0x8000);
   rom.set([0x78, 0x18, 0xFB, 0xC2, 0x30, 0xA2, 0xFF, 0x1F, 0x9A, 0xE2, 0x30, ...poke(0x2100, 0x8F),
     ...code, 0x80, 0xFE]);
@@ -40,6 +44,7 @@ function run(code, { frames = 6, data = [] } = {}) {
   rom.set([...'MULTI_EMU TIMING TEST'].map(c => c.charCodeAt(0)), 0x7FC0);
   rom.set([0x20, 0x02, 0x05, 0x01, 0x01], 0x7FD5);
   rom.set([0x00, 0x80], 0x7FFC);
+  if (vector) rom.set([0x00, 0xF0], vector - 0x8000);             // the handler is the data
   const sum = rom.reduce((a, b) => a + b, 0x1FE);
   rom.set([~sum & 0xFF, ~sum >> 8 & 0xFF, sum & 0xFF, sum >> 8 & 0xFF], 0x7FDC);
   const e = new WebAssembly.Instance(module, {}).exports;
@@ -139,6 +144,30 @@ const round = [...BYTES.flatMap(b => [...poke(0x2143, b), 0xCD, 0x43, 0x21, 0xD0
 const echoed = run([...upload, 0xC2, 0x10, 0xA2, 0x00, 0x00, ...round,
   0xD0, -(round.length + 2) & 0xFF, ...poke(0x2143, 0), ...lda(1), ...keep(0)], { frames: 120 });
 check(echoed[0] === 1, `the two CPUs echo ${4 * ROUNDS} bytes to each other`, 'they lost step');
+
+// An IRQ waits while the I flag is set. CLI lets it in one instruction late,
+// so the handler finds that X was counted up once. SEI right after CLI is
+// that instruction, and the IRQ still comes.
+const IRQ = { vector: 0xFFEE, data: [0x8A, ...keep(0), ...get(0x4211), 0x68, 0x09, 0x04, 0x48,
+  0x40] };                                                // txa; keep; pla; ora #4; pha; rti
+const late = after => run([...poke(0x4209, 100), ...poke(0x420A, 0), ...poke(0x4200, 0x20), ...VBL,
+  0xA2, 0x00, 0x58, ...after, 0xE8, 0xE8, 0xE8], IRQ)[0];
+check(late([]) === 1, 'an IRQ comes one instruction after CLI', late([]));
+check(late([0x78]) === 0, 'and even when that is SEI', late([0x78]));
+
+// Football Fury's wait: the NMI handler reads $4210 as well, which clears it.
+// Run from fast ROM, this loop only ever sees the flag through that late NMI.
+const NMI = { vector: 0xFFEA, data: [0x48, 0xEA, ...get(0x4210), 0x68, 0x40], frames: 90 };
+const FAST = [...poke(0x420D, 1), 0x5C];                  // jml to the same code in bank $80
+const next = 0x8000 + 16 + FAST.length + 3;               // 16 bytes of run()'s come first
+const seen = run([...FAST, next & 0xFF, next >> 8, 0x80, ...poke(0x4200, 0x80),
+  0xEA, ...get(0x4210), 0x10, 0xFA, ...lda(1), ...keep(0)], NMI);
+check(seen[0] === 1, 'a loop on $4210 gets on although the NMI handler clears it', 'never');
+
+const first = run([...get(0x4301), ...keep(0), ...get(0x4374), ...keep(1), ...get(0x4365),
+  ...keep(2)]);
+check(first[0] === 0xFF && first[1] === 0xFF && first[2] === 0xFF,
+  'the DMA registers start as all ones', first.slice(0, 3));
 
 console.log(failures ? `${failures} check(s) failed` : 'All SNES timing checks passed');
 process.exit(failures ? 1 : 0);

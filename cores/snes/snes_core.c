@@ -257,11 +257,20 @@ static const char *chip_name(u32 type) {
 /* Everything as when the console is switched on. */
 #define OVERCLOCK_WAIT 600              /* frames, see emu_set_overclock */
 static void power_on(void) {
+    u32 i;
     memset(&g, 0, sizeof g);
     g.master = cart_pal ? SNES_MASTER_PAL : SNES_MASTER_NTSC;
     g.lines = cart_pal ? SNES_LINES_PAL : SNES_LINES_NTSC;
     g.wrio = 0xFF;
     g.mdr = 0;
+    /* The DMA registers start as all ones. Super Soccer switches on channels
+     * it never set up (it reads $420C, which can't be read), and as zeros
+     * they would write to the screen's brightness. */
+    for (i = 0; i < 8; i++) {
+        Dma *d = &g.dma[i];
+        d->dmap = d->bbad = d->a1b = d->dasb = d->ntrl = d->unused = 0xFF;
+        d->a1t = d->das = d->a2a = 0xFFFF;
+    }
     g.oc_wait = OVERCLOCK_WAIT;
     ppu_reset();
     apu_reset();
